@@ -95,23 +95,28 @@
 
 **分类：** `conditioning`
 
-可在接收到的原始提示词（RAW）与手动编辑版本（EDIT）之间切换的 CLIP 编码器。通常放置两个，分别用于正向和负向提示词。
+具有四种模式的 CLIP 编码器：使用接收到的原始文本（RAW）、手动编辑版本（EDIT），或将第二段文本插入主提示词之前（+bf）或之后（+af）。通常放置两个，分别用于正向和负向提示词。
 
 - **EDIT 文本区域**：首次连接时自动复制接收到的文本，可自由编辑
-- **RAW / EDIT 按钮**：选择将哪个文本作为 CONDITIONING 输出
+- **RAW / EDIT / +bf / +af 按钮**：选择用于编码的文本
+- **+bf**：将 `text2`（若未连接则使用 EDIT 文本）插入 `text1` **之前**，以逗号分隔
+- **+af**：将 `text2`（若未连接则使用 EDIT 文本）插入 `text1` **之后**，以逗号分隔
+- 连接 `text2` 时，EDIT 文本区域将变暗（+bf / +af 模式下不使用 EDIT 文本）
 
 **输入**
 
 | 名称 | 类型 | 说明 |
 |---|---|---|
 | clip | CLIP | CLIP |
-| text | STRING | 要编码的提示词（连接其他节点的 STRING 输出）|
+| text1 | STRING | 要编码的主提示词（连接其他节点的 STRING 输出）|
+| text2 | STRING | （可选）在 +bf / +af 模式下插入的文本 |
 
 **输出**
 
 | 名称 | 类型 | 说明 |
 |---|---|---|
-| conditioning | CONDITIONING | 编码后的条件（使用 RAW 或 EDIT 文本）|
+| conditioning | CONDITIONING | 编码后的条件 |
+| text | STRING | 实际用于编码的最终文本字符串 |
 
 ---
 
@@ -128,9 +133,13 @@
 
 ### CLIP Text Encode edit+
 
-1. 将 **Model-Prompt from Metadata** 的 `positive_text` / `negative_text` 输出分别连接到两个节点的 `text` 输入。
+1. 将 **Model-Prompt from Metadata** 的 `positive_text` / `negative_text` 输出分别连接到两个节点的 `text1` 输入。
 2. 连接后，EDIT 文本区域自动填入相同内容。
-3. 按需编辑文本区域，然后用 RAW / EDIT 按钮选择输出哪个版本。
+3. 按需编辑文本区域，然后选择模式：
+   - **RAW**：直接使用 `text1`
+   - **EDIT**：使用手动编辑的文本
+   - **+bf**：将 `text2`（或 EDIT 文本）以逗号分隔插入 `text1` **之前**
+   - **+af**：将 `text2`（或 EDIT 文本）以逗号分隔插入 `text1` **之后**
 
 ### 拖入 UNet 系模型文件时
 

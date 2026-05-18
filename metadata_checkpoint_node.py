@@ -175,24 +175,39 @@ class CLIPTextEncodeEditPlus:
         return {
             "required": {
                 "clip":      ("CLIP",),
-                "text":      ("STRING", {"forceInput": True}),
+                "text1":     ("STRING", {"forceInput": True}),
                 "text_edit": ("STRING", {"default": ""}),
-                "mode":      (["RAW", "EDIT"],),
+                "mode":      (["RAW", "EDIT", "+af", "+bf"],),
+            },
+            "optional": {
+                "text2": ("STRING", {"forceInput": True}),
             }
         }
 
-    RETURN_TYPES = ("CONDITIONING",)
-    RETURN_NAMES = ("conditioning",)
+    RETURN_TYPES = ("CONDITIONING", "STRING")
+    RETURN_NAMES = ("conditioning", "text")
     FUNCTION = "encode"
     CATEGORY = "conditioning"
     DESCRIPTION = (
         "Encodes a prompt with CLIP and outputs CONDITIONING. "
-        "RAW mode uses the incoming text as-is; EDIT mode uses the manually edited version."
+        "RAW mode uses text1 as-is; EDIT mode uses the manually edited version. "
+        "+af/+bf inserts text2 (or EDIT text if text2 is not connected) before/after text1 with a comma separator."
     )
 
-    def encode(self, clip, text, text_edit, mode):
-        selected = text if mode == "RAW" else text_edit
-        return (_encode(clip, selected),)
+    def encode(self, clip, text1, text_edit, mode, text2=None):
+        if mode == "RAW":
+            selected = text1
+        elif mode == "EDIT":
+            selected = text_edit
+        elif mode == "+bf":
+            insert = text2 if text2 is not None else text_edit
+            selected = insert + "," + text1
+        elif mode == "+af":
+            insert = text2 if text2 is not None else text_edit
+            selected = text1 + "," + insert
+        else:
+            selected = text1
+        return (_encode(clip, selected), selected)
 
 
 NODE_CLASS_MAPPINGS = {

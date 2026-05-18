@@ -12,28 +12,32 @@ app.registerExtension({
 	async beforeRegisterNodeDef(nodeType, nodeData) {
 		if (nodeData.name !== "CLIPTextEncodeEditPlus") return;
 
-		// ---- 接続変化: text スロットへの接続で text_edit の初期値を設定 ----
+		// ---- 接続変化: text1/text2 スロットへの接続 ----
 		const origConnChange = nodeType.prototype.onConnectionsChange;
 		nodeType.prototype.onConnectionsChange = function (type, slot, connected, link_info) {
 			origConnChange?.call(this, type, slot, connected, link_info);
 			if (type !== 1) return; // INPUT のみ
-			const textSlot = this.inputs?.findIndex((i) => i.name === "text");
-			if (slot !== textSlot) return;
 
-			if (!connected) {
-				this._updateRaw?.("");
-				return;
+			const text1Slot = this.inputs?.findIndex((i) => i.name === "text1");
+
+			if (slot === text1Slot) {
+				if (!connected) {
+					this._updateRaw?.("");
+					return;
+				}
+				setTimeout(() => {
+					const link = app.graph?.links?.[link_info?.id];
+					if (!link) return;
+					const origin = app.graph.getNodeById(link.origin_id);
+					if (!origin) return;
+					const outName = origin.outputs?.[link.origin_slot]?.name;
+					const mw = origin.widgets?.find((w) => w.name === outName);
+					if (mw?.value != null) this._updateRaw?.(mw.value);
+				}, 100);
 			}
-			setTimeout(() => {
-				const link = app.graph?.links?.[link_info?.id];
-				if (!link) return;
-				const origin = app.graph.getNodeById(link.origin_id);
-				if (!origin) return;
-				// 接続先の出力名と同名のウィジェットから値を取得
-				const outName = origin.outputs?.[link.origin_slot]?.name;
-				const mw = origin.widgets?.find((w) => w.name === outName);
-				if (mw?.value != null) this._updateRaw?.(mw.value);
-			}, 100);
+
+			// text2接続状態を更新
+			this._updateText2State?.();
 		};
 
 		// ---- ノード生成 ----
@@ -46,7 +50,7 @@ app.registerExtension({
 			const container = document.createElement("div");
 			container.style.cssText = "padding:4px 6px;box-sizing:border-box;width:100%;";
 
-			// ---- ボタン行: RAW / EDIT ----
+			// ---- ボタン行: RAW / EDIT / +af / +bf ----
 			const btnRow = document.createElement("div");
 			btnRow.style.cssText = "display:flex;gap:4px;margin-bottom:5px;";
 
@@ -61,24 +65,33 @@ app.registerExtension({
 
 			const rawBtn  = makeBtn("RAW");
 			const editBtn = makeBtn("EDIT");
-			btnRow.append(rawBtn, editBtn);
+			const bfBtn   = makeBtn("+bf");
+			const afBtn   = makeBtn("+af");
+			btnRow.append(rawBtn, editBtn, bfBtn, afBtn);
 
-			function setMode(mode) {
+			const BTN_MAP = { "RAW": rawBtn, "EDIT": editBtn, "+bf": bfBtn, "+af": afBtn };
+
+			function applyMode(mode) {
+				for (const btn of Object.values(BTN_MAP)) {
+					btn.style.background  = "rgba(255,255,255,0.05)";
+					btn.style.color       = "#aaa";
+					btn.style.borderColor = "#555";
+				}
+				const active = BTN_MAP[mode];
+				if (active) {
+					active.style.background  = "#4a9eff";
+					active.style.color       = "#fff";
+					active.style.borderColor = "#4a9eff";
+				}
 				const mw = node.widgets?.find((w) => w.name === "mode");
 				if (mw) mw.value = mode;
-
-				if (mode === "RAW") {
-					rawBtn.style.background  = "#4a9eff"; rawBtn.style.color  = "#fff"; rawBtn.style.borderColor  = "#4a9eff";
-					editBtn.style.background = "rgba(255,255,255,0.05)"; editBtn.style.color = "#aaa"; editBtn.style.borderColor = "#555";
-				} else {
-					editBtn.style.background = "#4a9eff"; editBtn.style.color = "#fff"; editBtn.style.borderColor = "#4a9eff";
-					rawBtn.style.background  = "rgba(255,255,255,0.05)"; rawBtn.style.color  = "#aaa"; rawBtn.style.borderColor  = "#555";
-				}
 				node.setDirtyCanvas(true, true);
 			}
 
-			rawBtn.addEventListener("click",  () => setMode("RAW"));
-			editBtn.addEventListener("click", () => setMode("EDIT"));
+			rawBtn.addEventListener("click",  () => applyMode("RAW"));
+			editBtn.addEventListener("click", () => applyMode("EDIT"));
+			afBtn.addEventListener("click",   () => applyMode("+af"));
+			bfBtn.addEventListener("click",   () => applyMode("+bf"));
 
 			// ---- EDIT テキストエリア ----
 			const editLbl = document.createElement("div");
@@ -106,6 +119,14 @@ app.registerExtension({
 					ew.value = text ?? "";
 					editArea.value = text ?? "";
 				}
+			};
+
+			// ---- text2接続状態の更新 ----
+			node._updateText2State = function () {
+				const text2Slot = node.inputs?.findIndex((i) => i.name === "text2");
+				const isConnected = text2Slot >= 0 && node.inputs[text2Slot]?.link != null;
+				editArea.style.opacity = isConnected ? "0.4" : "1";
+				editArea.placeholder   = isConnected ? "text2 connected — +af/+bf will use text2" : "";
 			};
 
 			// ---- DOM ウィジェット登録 ----
@@ -141,8 +162,9 @@ app.registerExtension({
 				if (ew?.value) editArea.value = ew.value;
 
 				const mw = node.widgets?.find((w) => w.name === "mode");
-				setMode(mw?.value ?? "RAW");
+				applyMode(mw?.value ?? "RAW");
 
+				node._updateText2State();
 				refreshSize();
 			}, 30);
 

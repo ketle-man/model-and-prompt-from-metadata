@@ -204,7 +204,7 @@ export function extractCheckpoints(workflow) {
 	if (!workflow || typeof workflow !== "object") return [];
 	if (Array.isArray(workflow.nodes)) {
 		return collectUnique(
-			workflow.nodes
+			collectAllNodes(workflow)
 				.filter((n) => {
 					const type = n.type ?? "";
 					return type.toLowerCase().includes("checkpoint") || METADATA_NODE_TYPES.has(type);
@@ -240,7 +240,7 @@ export function extractVAEs(workflow) {
 	if (!workflow || typeof workflow !== "object") return [];
 	if (Array.isArray(workflow.nodes)) {
 		return collectUnique(
-			workflow.nodes.flatMap((n) => {
+			collectAllNodes(workflow).flatMap((n) => {
 				if (n.type === "VAELoader") return [n.widgets_values?.[0]];
 				if (METADATA_NODE_TYPES.has(n.type ?? "")) {
 					const v = n.widgets_values?.[1];
@@ -263,25 +263,26 @@ export function extractVAEs(workflow) {
 	);
 }
 
-// ---- diffusion_models 抽出 (UNETLoader) ----
+// ---- diffusion_models 抽出 (UNETLoader / UnetLoaderGGUF) ----
 
 export function extractDiffusionModels(workflow) {
 	if (!workflow || typeof workflow !== "object") return [];
 	if (Array.isArray(workflow.nodes)) {
 		return collectUnique(
 			collectAllNodes(workflow)
-				.filter((n) => n.type === "UNETLoader")
+				.filter((n) => n.type === "UNETLoader" || n.type === "UnetLoaderGGUF")
 				.map((n) => n.widgets_values?.[0])
 		);
 	}
 	return collectUnique(
 		Object.values(workflow)
-			.filter((n) => n && typeof n === "object" && n.class_type === "UNETLoader")
+			.filter((n) => n && typeof n === "object" &&
+				(n.class_type === "UNETLoader" || n.class_type === "UnetLoaderGGUF"))
 			.map((n) => n.inputs?.unet_name)
 	);
 }
 
-// ---- text_encoders 抽出 (CLIPLoader / DualCLIPLoader / TripleCLIPLoader) ----
+// ---- text_encoders 抽出 (CLIPLoader / DualCLIPLoader / TripleCLIPLoader / QuadrupleCLIPLoader) ----
 
 export function extractTextEncoders(workflow) {
 	if (!workflow || typeof workflow !== "object") return [];
@@ -297,6 +298,10 @@ export function extractTextEncoders(workflow) {
 				if (node.widgets_values?.[0]) names.push(node.widgets_values[0]);
 				if (node.widgets_values?.[1]) names.push(node.widgets_values[1]);
 				if (node.widgets_values?.[2]) names.push(node.widgets_values[2]);
+			} else if (node.type === "QuadrupleCLIPLoader") {
+				for (let i = 0; i < 4; i++) {
+					if (node.widgets_values?.[i]) names.push(node.widgets_values[i]);
+				}
 			}
 		}
 	} else {
@@ -312,6 +317,10 @@ export function extractTextEncoders(workflow) {
 				if (node.inputs?.clip_name1) names.push(node.inputs.clip_name1);
 				if (node.inputs?.clip_name2) names.push(node.inputs.clip_name2);
 				if (node.inputs?.clip_name3) names.push(node.inputs.clip_name3);
+			} else if (ct === "QuadrupleCLIPLoader") {
+				for (let i = 1; i <= 4; i++) {
+					if (node.inputs?.[`clip_name${i}`]) names.push(node.inputs[`clip_name${i}`]);
+				}
 			}
 		}
 	}
@@ -623,10 +632,23 @@ function extractPromptsLiteGraph(workflow) {
 		}
 	}
 
-	// フォールバック: サンプラーが見つからないか両方空の場合 → 全テキストを両セクションに表示
+	// フォールバック: サンプラーが見つからないか両方空の場合
+	// → サブグラフ内の CLIPTextEncode テキストも探す
 	if (!foundSampler || (positives.size === 0 && negatives.size === 0)) {
 		const all = [...textMap.values()];
-		return { positives: all, negatives: all };
+		if (all.length > 0) return { positives: all, negatives: all };
+
+		// サブグラフ内のテキストエンコーダーを直接参照
+		const sgTexts = [];
+		for (const sg of workflow.definitions?.subgraphs ?? []) {
+			if (!Array.isArray(sg.nodes)) continue;
+			for (const n of sg.nodes) {
+				if (!isTextEncoderNode(n.type ?? "")) continue;
+				const text = n.widgets_values?.[0];
+				if (text && typeof text === "string") sgTexts.push(text);
+			}
+		}
+		if (sgTexts.length > 0) return { positives: sgTexts, negatives: sgTexts };
 	}
 
 	return { positives: [...positives], negatives: [...negatives] };

@@ -95,23 +95,28 @@ Applies up to 3 LoRA models sequentially. Drop a PNG, WebP, or JSON to auto-dete
 
 **Category:** `conditioning`
 
-A CLIP encoder that lets you choose between using the received prompt as-is (RAW) or a manually edited version (EDIT). Use two instances — one for positive, one for negative.
+A CLIP encoder with four modes: use the raw received text (RAW), a manually edited version (EDIT), or insert a second text before (+bf) or after (+af) the main prompt. Use two instances — one for positive, one for negative.
 
 - **EDIT textarea**: Pre-filled with the received text on first connection; freely editable
-- **RAW / EDIT button**: Selects which text is used for CONDITIONING output
+- **RAW / EDIT / +bf / +af buttons**: Selects which text is used for encoding
+- **+bf**: Inserts `text2` (or EDIT text if `text2` is not connected) *before* `text1`, joined with a comma
+- **+af**: Inserts `text2` (or EDIT text if `text2` is not connected) *after* `text1`, joined with a comma
+- When `text2` is connected, the EDIT textarea is dimmed (EDIT content is not used in +bf/+af mode)
 
 **Inputs**
 
 | Name | Type | Description |
 |---|---|---|
 | clip | CLIP | CLIP |
-| text | STRING | Prompt to encode (connect a STRING output from another node) |
+| text1 | STRING | Main prompt to encode (connect a STRING output from another node) |
+| text2 | STRING | (Optional) Text to insert in +bf / +af mode |
 
 **Outputs**
 
 | Name | Type | Description |
 |---|---|---|
-| conditioning | CONDITIONING | Encoded conditioning (uses RAW or EDIT text) |
+| conditioning | CONDITIONING | Encoded conditioning |
+| text | STRING | The final text string used for encoding |
 
 ---
 
@@ -128,9 +133,13 @@ A CLIP encoder that lets you choose between using the received prompt as-is (RAW
 
 ### CLIP Text Encode edit+
 
-1. Connect `positive_text` / `negative_text` outputs from **Model-Prompt from Metadata** to the `text` input of each node.
+1. Connect `positive_text` / `negative_text` outputs from **Model-Prompt from Metadata** to the `text1` input of each node.
 2. On connection, the EDIT textarea is pre-filled with the same content.
-3. Edit the textarea as needed, then use the RAW / EDIT button to choose which text to output.
+3. Edit the textarea as needed, then select a mode:
+   - **RAW**: Uses `text1` as-is
+   - **EDIT**: Uses the manually edited text
+   - **+bf**: Prepends `text2` (or EDIT text) *before* `text1` with a comma separator
+   - **+af**: Appends `text2` (or EDIT text) *after* `text1` with a comma separator
 
 ### When a UNet-based model file is dropped
 
