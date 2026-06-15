@@ -12,7 +12,9 @@ ComfyUI 生成画像のほか、**Stable Diffusion WebUI / SD Forge neo / Fooocu
 
 ### 対象外モデルについて
 
-**Flux・QWEN・zImage** 等の UNet 系モデルは対象外です。これらのモデルは構成が異なり、チェックポイント単体の入れ替えで画風を管理するスタイルと相性が悪いため、本ノードを使っても効率は上がりません。これらのモデルを含むファイルをドロップした場合は、モデル名を表示した上でワークフロー JSON を ComfyUI に直接ドラッグするよう促すメッセージが表示されます。
+**Flux・QWEN・zImage** 等の UNet 系モデルはチェックポイント系とは構成が異なり、本ノードの対象外です。これらのモデルを含むファイルをドロップした場合は、検出されたモデル名が表示されます。
+
+UNet 系モデルを使ったワークフローには **[Workflow Studio](https://github.com/ketle-man/ComfyUI-Workflow-Studio)** が最適です。**Library → Information タブ**は Flux.2・Qwen-Image・Z-Image・WAN2.2・HiDream など幅広い UNet 系アーキテクチャに対応しており、検出したモデルやプロンプトを ComfyUI キャンバスへ直接ドラッグ配置できます。詳細は [Workflow Studio との連携](#workflow-studio-との連携) をご覧ください。
 
 > **UI 言語:** ブラウザの言語設定に応じて自動的に日本語 / 英語 / 中国語に切り替わります。
 
@@ -95,21 +97,22 @@ PNG / WebP / JSON をドロップしてチェックポイントと VAE を読み
 
 **カテゴリ:** `conditioning`
 
-受け取ったプロンプトをそのまま使う（RAW）、手動編集版を使う（EDIT）、または第 2 テキストをメインプロンプトの前（+bf）・後ろ（+af）に挿入する 4 つのモードを持つ CLIP エンコーダーです。ポジティブ用・ネガティブ用に 2 つ配置して使います。
+受け取ったプロンプトをそのまま使う（RAW）、手動編集版を使う（EDIT）、または第 2 テキストをメインプロンプトの前（front）・後ろ（back）に挿入する 4 つのモードを持つ CLIP エンコーダーです。ポジティブ用・ネガティブ用に 2 つ配置して使います。
 
 - **EDIT テキストエリア**: 初回接続時に受け取ったテキストがコピーされ、自由に編集できます
-- **RAW / EDIT / +bf / +af ボタン**: エンコードに使用するテキストを切り替え
-- **+bf**: `text2`（未接続の場合は EDIT テキスト）を `text1` の **前に** カンマ区切りで挿入
-- **+af**: `text2`（未接続の場合は EDIT テキスト）を `text1` の **後ろに** カンマ区切りで挿入
-- `text2` が接続されている間、EDIT テキストエリアは薄く表示されます（+bf / +af では EDIT テキストは使用されません）
+- **RAW / EDIT / front / back ボタン**: エンコードに使用するテキストを切り替え
+- **front**: `text2`（未接続の場合は EDIT テキスト）を `text1` の **前に** カンマ区切りで挿入
+- **back**: `text2`（未接続の場合は EDIT テキスト）を `text1` の **後ろに** カンマ区切りで挿入
+- `text2` が接続されている間、EDIT テキストエリアは薄く表示されます（front / back では EDIT テキストは使用されません）
+- EDIT モード使用時は `text1` の接続は不要です
 
 **入力**
 
 | 名前 | 型 | 説明 |
 |---|---|---|
 | clip | CLIP | CLIP |
-| text1 | STRING | エンコードするメインプロンプト（他ノードの STRING 出力を接続）|
-| text2 | STRING | （任意）+bf / +af モードで挿入するテキスト |
+| text1 | STRING | （任意）エンコードするメインプロンプト（他ノードの STRING 出力を接続）|
+| text2 | STRING | （任意）front / back モードで挿入するテキスト |
 
 **出力**
 
@@ -137,13 +140,46 @@ PNG / WebP / JSON をドロップしてチェックポイントと VAE を読み
 2. 接続時に EDIT テキストエリアに同じ内容がコピーされます。
 3. テキストエリアを編集してプロンプトを調整し、モードボタンで動作を選択します：
    - **RAW**: `text1` をそのまま使用
-   - **EDIT**: 手動編集したテキストを使用
-   - **+bf**: `text2`（または EDIT テキスト）を `text1` の前にカンマ区切りで挿入
-   - **+af**: `text2`（または EDIT テキスト）を `text1` の後ろにカンマ区切りで挿入
+   - **EDIT**: 手動編集したテキストを使用（`text1` の接続不要）
+   - **front**: `text2`（または EDIT テキスト）を `text1` の前にカンマ区切りで挿入
+   - **back**: `text2`（または EDIT テキスト）を `text1` の後ろにカンマ区切りで挿入
 
 ### UNet 系モデルのファイルをドロップした場合
 
-[対象外モデルについて](#対象外モデルについて)の説明の通り、UNETLoader + CLIPLoader 構成のワークフローや SD Forge neo の Flux / UNet 構成画像をドロップすると、モデルファイル名を表示した上でワークフロー JSON を ComfyUI に直接ドラッグするよう促すメッセージが表示されます。
+[対象外モデルについて](#対象外モデルについて)の説明の通り、UNETLoader + CLIPLoader 構成のワークフローや SD Forge neo の Flux / UNet 構成画像をドロップすると、検出されたモデル名が表示されます。これらのワークフローをフル活用するには **[Workflow Studio](https://github.com/ketle-man/ComfyUI-Workflow-Studio)** をご利用ください。詳細は [Workflow Studio との連携](#workflow-studio-との連携) をご覧ください。
+
+---
+
+## Workflow Studio との連携
+
+> **[ComfyUI-Workflow-Studio](https://github.com/ketle-man/ComfyUI-Workflow-Studio)** — ワークフロー・アセット管理・生成 UI を統合した ComfyUI 拡張プラグインです。
+
+本ノードがチェックポイント系（SD1.5 / SDXL / Illustrious）のメタデータ再利用に特化しているのに対し、**Workflow Studio** は Flux.2・Qwen-Image・Z-Image・WAN2.2・HiDream など*あらゆる*モデルアーキテクチャに対応しています。両ツールは互いを補完する関係にあります。
+
+### Library → Information タブ
+
+Workflow Studio サイドパネルの **Information タブ（I）** は、UNet 系ワークフローにおける本ノードの直接的な対応機能です。
+
+1. ComfyUI 生成の PNG / WebP またはワークフロー JSON をサイドパネルにドロップします。
+2. 検出されたアセットが 3 つのサブタブに整理されて表示されます：
+   - **model** — Checkpoint・VAE・Diffusion Model・Text Encoder を検出。アイテムをドラッグ（またはダブルクリック）するだけで、対応するローダーノード（`CheckpointLoaderSimple`・`VAELoader`・`UNETLoader`・`CLIPLoader`）がキャンバスに配置されます
+   - **lora** — `strength_model / strength_clip` 付きの LoRA 一覧。ドラッグで `LoraLoader` を配置。**Multiple LORA** 行をドラッグすると全 LoRA を一括で `Lora Loader (LoraManager)` ノードに投入できます
+   - **prompts** — POS / NEG バッジ付きのプロンプト一覧。ドラッグするとテキスト入力済みの `CLIPTextEncode` ノードをキャンバスに配置できます
+
+対応ノードタイプは `UNETLoader`・`UnetLoaderGGUF`・`UNETLoaderGGUF`・`CLIPLoader`・`DualCLIPLoader`・`TripleCLIPLoader`・`QuadrupleCLIPLoader` など、現行の主要アーキテクチャを網羅しています。
+
+### Gallery ↔ Metadata ↔ GenerateUI タブ連携
+
+Workflow Studio の各タブは密に連携し、高い作業効率を実現します。
+
+| 連携フロー | 内容 |
+|---|---|
+| **Gallery → GenerateUI** | Gallery の画像で **Load GenUI** をクリックすると、埋め込みワークフローをそのまま GenerateUI タブに読み込めます。JSON を手動でエクスポートする必要はありません |
+| **Gallery → Metadata** | 詳細パネルの **Metadata タブ**が選択画像の埋め込みワークフローからモデル・LoRA・プロンプトを抽出・表示します |
+| **Metadata → GenUI / Prompt** | Metadata タブの **GenUI:P/N** でプロンプトを GenerateUI に反映、**Prompt:P/N** で Prompt タブのプリセットとして設定できます |
+| **Library（I タブ）→ キャンバス** | Information タブからモデルやプロンプトをキャンバスへドラッグするだけで、数秒でワークフローを構築・拡張できます |
+
+参照画像から始めて、モデル・LoRA・プロンプトをすべてキャンバスに配置するまでをブラウザ内で完結できます。
 
 ---
 

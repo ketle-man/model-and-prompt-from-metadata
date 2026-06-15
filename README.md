@@ -12,7 +12,9 @@ Also supports images generated with **Stable Diffusion WebUI / SD Forge neo / Fo
 
 ### Out-of-Scope Models
 
-UNet-based models such as **Flux, QWEN, and zImage** are out of scope. These models have a different architecture and are not suited for the workflow style of managing aesthetics by swapping a single checkpoint, so using this node with them would not improve efficiency. If you drop a file containing these models, a message will be shown displaying the model name and prompting you to drag the workflow JSON directly into ComfyUI.
+UNet-based models such as **Flux, QWEN, and zImage** use a different architecture from checkpoint-based models and are outside the scope of this node. Dropping a file that contains these models will display the detected model names.
+
+For workflows using UNet-based models, **[Workflow Studio](https://github.com/ketle-man/ComfyUI-Workflow-Studio)** is recommended. Its **Library → Information tab** fully supports UNet-based architectures (Flux.2, Qwen-Image, Z-Image, WAN2.2, HiDream, and more), and lets you drag detected models and prompts directly onto the ComfyUI canvas. See [Workflow Studio Integration](#workflow-studio-integration) below for details.
 
 > **UI language:** Automatically switches between English / Japanese / Chinese based on your browser's language settings.
 
@@ -95,21 +97,22 @@ Applies up to 3 LoRA models sequentially. Drop a PNG, WebP, or JSON to auto-dete
 
 **Category:** `conditioning`
 
-A CLIP encoder with four modes: use the raw received text (RAW), a manually edited version (EDIT), or insert a second text before (+bf) or after (+af) the main prompt. Use two instances — one for positive, one for negative.
+A CLIP encoder with four modes: use the raw received text (RAW), a manually edited version (EDIT), or insert a second text before (front) or after (back) the main prompt. Use two instances — one for positive, one for negative.
 
 - **EDIT textarea**: Pre-filled with the received text on first connection; freely editable
-- **RAW / EDIT / +bf / +af buttons**: Selects which text is used for encoding
-- **+bf**: Inserts `text2` (or EDIT text if `text2` is not connected) *before* `text1`, joined with a comma
-- **+af**: Inserts `text2` (or EDIT text if `text2` is not connected) *after* `text1`, joined with a comma
-- When `text2` is connected, the EDIT textarea is dimmed (EDIT content is not used in +bf/+af mode)
+- **RAW / EDIT / front / back buttons**: Selects which text is used for encoding
+- **front**: Inserts `text2` (or EDIT text if `text2` is not connected) *before* `text1`, joined with a comma
+- **back**: Inserts `text2` (or EDIT text if `text2` is not connected) *after* `text1`, joined with a comma
+- When `text2` is connected, the EDIT textarea is dimmed (EDIT content is not used in front/back mode)
+- `text1` is optional — in EDIT mode it does not need to be connected
 
 **Inputs**
 
 | Name | Type | Description |
 |---|---|---|
 | clip | CLIP | CLIP |
-| text1 | STRING | Main prompt to encode (connect a STRING output from another node) |
-| text2 | STRING | (Optional) Text to insert in +bf / +af mode |
+| text1 | STRING | (Optional) Main prompt to encode (connect a STRING output from another node) |
+| text2 | STRING | (Optional) Text to insert in front / back mode |
 
 **Outputs**
 
@@ -137,13 +140,46 @@ A CLIP encoder with four modes: use the raw received text (RAW), a manually edit
 2. On connection, the EDIT textarea is pre-filled with the same content.
 3. Edit the textarea as needed, then select a mode:
    - **RAW**: Uses `text1` as-is
-   - **EDIT**: Uses the manually edited text
-   - **+bf**: Prepends `text2` (or EDIT text) *before* `text1` with a comma separator
-   - **+af**: Appends `text2` (or EDIT text) *after* `text1` with a comma separator
+   - **EDIT**: Uses the manually edited text (`text1` does not need to be connected)
+   - **front**: Prepends `text2` (or EDIT text) *before* `text1` with a comma separator
+   - **back**: Appends `text2` (or EDIT text) *after* `text1` with a comma separator
 
 ### When a UNet-based model file is dropped
 
-As described [above](#out-of-scope-models), dropping a workflow or image that contains a UNETLoader + CLIPLoader configuration, or a SD Forge neo Flux / UNet image, will display the model filename and prompt you to drag the workflow JSON directly into ComfyUI.
+As described [above](#out-of-scope-models), dropping a workflow or image that contains a UNETLoader + CLIPLoader configuration, or a SD Forge neo Flux / UNet image, will display the detected model names. For full support of these workflows, use **[Workflow Studio](https://github.com/ketle-man/ComfyUI-Workflow-Studio)** — see [Workflow Studio Integration](#workflow-studio-integration) below.
+
+---
+
+## Workflow Studio Integration
+
+> **[ComfyUI-Workflow-Studio](https://github.com/ketle-man/ComfyUI-Workflow-Studio)** — a comprehensive workflow, asset management, and generation UI extension for ComfyUI.
+
+While this node specializes in quickly reusing checkpoint-based (SD1.5 / SDXL / Illustrious) metadata, **Workflow Studio** extends that capability to *any* model architecture — including Flux.2, Qwen-Image, Z-Image, WAN2.2, HiDream, and more. The two tools complement each other naturally.
+
+### Library → Information Tab
+
+The **Information tab (I)** in Workflow Studio's side panel is the direct counterpart to this node for UNet-based workflows:
+
+1. Drop a ComfyUI-generated PNG, WebP, or workflow JSON into the side panel.
+2. Detected assets are listed across three sub-tabs:
+   - **model** — Checkpoint, VAE, Diffusion Model, Text Encoder; drag any item (or double-click) to place the corresponding loader node on the canvas (`CheckpointLoaderSimple`, `VAELoader`, `UNETLoader`, `CLIPLoader`)
+   - **lora** — detected LoRAs with `strength_model / strength_clip` values; drag to place a `LoraLoader` node; drag the **Multiple LORA** row to place a single `Lora Loader (LoraManager)` with all LoRAs pre-filled
+   - **prompts** — POS / NEG prompt list; drag any prompt to place a `CLIPTextEncode` node with the text pre-filled
+
+Supported node types include `UNETLoader`, `UnetLoaderGGUF`, `UNETLoaderGGUF`, `CLIPLoader`, `DualCLIPLoader`, `TripleCLIPLoader`, `QuadrupleCLIPLoader`, and more — covering the full range of modern model architectures.
+
+### Gallery ↔ Metadata ↔ GenerateUI Tab Synergy
+
+Workflow Studio's tabs form a tightly integrated loop for maximum productivity:
+
+| Flow | Description |
+|---|---|
+| **Gallery → GenerateUI** | Click **Load GenUI** on any image in the Gallery to load its embedded workflow directly into the GenerateUI tab — no manual JSON export needed |
+| **Gallery → Metadata** | The detail panel's **Metadata tab** extracts and displays models, LoRAs, and prompts from the selected image's embedded workflow |
+| **Metadata → GenUI / Prompt** | From the Metadata tab, use **GenUI:P/N** to push prompts into GenerateUI, or **Prompt:P/N** to set Prompt tab presets |
+| **Library (I tab) → Canvas** | Drag models and prompts from the Information tab directly onto the ComfyUI canvas to build or extend a workflow in seconds |
+
+This tight integration means you can go from a reference image to a fully configured workflow — with models, LoRAs, and prompts in place — without leaving your browser.
 
 ---
 

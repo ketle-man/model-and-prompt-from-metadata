@@ -12,7 +12,9 @@
 
 ### 不支持的模型
 
-**Flux、QWEN、zImage** 等基于 UNet 架构的模型不在支持范围内。这些模型结构不同，不适合通过单独替换 Checkpoint 来管理画风，使用本节点并不能提高效率。如果拖入包含这些模型的文件，节点将显示模型文件名，并提示将工作流 JSON 直接拖入 ComfyUI 使用。
+**Flux、QWEN、zImage** 等基于 UNet 架构的模型与 Checkpoint 系模型结构不同，不在本节点的支持范围内。拖入包含这些模型的文件时，节点将显示检测到的模型名称。
+
+对于使用 UNet 系模型的工作流，推荐使用 **[Workflow Studio](https://github.com/ketle-man/ComfyUI-Workflow-Studio)**。其 **Library → Information 标签页**全面支持 Flux.2、Qwen-Image、Z-Image、WAN2.2、HiDream 等各类 UNet 架构，可将检测到的模型和提示词直接拖放到 ComfyUI 画布上。详见下方 [Workflow Studio 集成](#workflow-studio-集成)。
 
 > **界面语言：** 根据浏览器的语言设置自动切换为中文 / 英语 / 日语。
 
@@ -95,21 +97,22 @@
 
 **分类：** `conditioning`
 
-具有四种模式的 CLIP 编码器：使用接收到的原始文本（RAW）、手动编辑版本（EDIT），或将第二段文本插入主提示词之前（+bf）或之后（+af）。通常放置两个，分别用于正向和负向提示词。
+具有四种模式的 CLIP 编码器：使用接收到的原始文本（RAW）、手动编辑版本（EDIT），或将第二段文本插入主提示词之前（front）或之后（back）。通常放置两个，分别用于正向和负向提示词。
 
 - **EDIT 文本区域**：首次连接时自动复制接收到的文本，可自由编辑
-- **RAW / EDIT / +bf / +af 按钮**：选择用于编码的文本
-- **+bf**：将 `text2`（若未连接则使用 EDIT 文本）插入 `text1` **之前**，以逗号分隔
-- **+af**：将 `text2`（若未连接则使用 EDIT 文本）插入 `text1` **之后**，以逗号分隔
-- 连接 `text2` 时，EDIT 文本区域将变暗（+bf / +af 模式下不使用 EDIT 文本）
+- **RAW / EDIT / front / back 按钮**：选择用于编码的文本
+- **front**：将 `text2`（若未连接则使用 EDIT 文本）插入 `text1` **之前**，以逗号分隔
+- **back**：将 `text2`（若未连接则使用 EDIT 文本）插入 `text1` **之后**，以逗号分隔
+- 连接 `text2` 时，EDIT 文本区域将变暗（front / back 模式下不使用 EDIT 文本）
+- 使用 EDIT 模式时，`text1` 无需连接
 
 **输入**
 
 | 名称 | 类型 | 说明 |
 |---|---|---|
 | clip | CLIP | CLIP |
-| text1 | STRING | 要编码的主提示词（连接其他节点的 STRING 输出）|
-| text2 | STRING | （可选）在 +bf / +af 模式下插入的文本 |
+| text1 | STRING | （可选）要编码的主提示词（连接其他节点的 STRING 输出）|
+| text2 | STRING | （可选）在 front / back 模式下插入的文本 |
 
 **输出**
 
@@ -137,13 +140,46 @@
 2. 连接后，EDIT 文本区域自动填入相同内容。
 3. 按需编辑文本区域，然后选择模式：
    - **RAW**：直接使用 `text1`
-   - **EDIT**：使用手动编辑的文本
-   - **+bf**：将 `text2`（或 EDIT 文本）以逗号分隔插入 `text1` **之前**
-   - **+af**：将 `text2`（或 EDIT 文本）以逗号分隔插入 `text1` **之后**
+   - **EDIT**：使用手动编辑的文本（无需连接 `text1`）
+   - **front**：将 `text2`（或 EDIT 文本）以逗号分隔插入 `text1` **之前**
+   - **back**：将 `text2`（或 EDIT 文本）以逗号分隔插入 `text1` **之后**
 
 ### 拖入 UNet 系模型文件时
 
-如[上文](#不支持的模型)所述，拖入包含 UNETLoader + CLIPLoader 配置的工作流或 SD Forge neo Flux / UNet 图像时，节点将显示模型文件名，并提示将工作流 JSON 直接拖入 ComfyUI 使用。
+如[上文](#不支持的模型)所述，拖入包含 UNETLoader + CLIPLoader 配置的工作流或 SD Forge neo Flux / UNet 图像时，节点将显示检测到的模型名称。如需完整支持这些工作流，请使用 **[Workflow Studio](https://github.com/ketle-man/ComfyUI-Workflow-Studio)**，详见下方 [Workflow Studio 集成](#workflow-studio-集成)。
+
+---
+
+## Workflow Studio 集成
+
+> **[ComfyUI-Workflow-Studio](https://github.com/ketle-man/ComfyUI-Workflow-Studio)** — 一款面向 ComfyUI 的综合工作流、资产管理与生成 UI 扩展插件。
+
+本节点专注于快速复用 Checkpoint 系（SD1.5 / SDXL / Illustrious）的元数据，而 **Workflow Studio** 将这一能力延伸至*所有*模型架构，包括 Flux.2、Qwen-Image、Z-Image、WAN2.2、HiDream 等。两者天然互补。
+
+### Library → Information 标签页
+
+Workflow Studio 侧边栏中的 **Information 标签页（I）** 是本节点在 UNet 系工作流场景下的直接对应功能。
+
+1. 将 ComfyUI 生成的 PNG / WebP 或工作流 JSON 拖放到侧边栏中。
+2. 检测到的资产会分三个子标签页呈现：
+   - **model** — 检测 Checkpoint、VAE、Diffusion Model、Text Encoder；将任意条目拖拽（或双击）即可在画布上放置对应的加载节点（`CheckpointLoaderSimple`、`VAELoader`、`UNETLoader`、`CLIPLoader`）
+   - **lora** — 显示含 `strength_model / strength_clip` 的 LoRA 列表；拖拽单个条目放置 `LoraLoader`；拖拽 **Multiple LORA** 行可将所有 LoRA 一次性填入单个 `Lora Loader (LoraManager)` 节点
+   - **prompts** — 带 POS / NEG 标签的提示词列表；拖拽任意条目可在画布上放置预填文本的 `CLIPTextEncode` 节点
+
+支持的节点类型涵盖 `UNETLoader`、`UnetLoaderGGUF`、`UNETLoaderGGUF`、`CLIPLoader`、`DualCLIPLoader`、`TripleCLIPLoader`、`QuadrupleCLIPLoader` 等，覆盖当前主流模型架构。
+
+### Gallery ↔ Metadata ↔ GenerateUI 标签页联动
+
+Workflow Studio 各标签页紧密协作，带来极高的工作效率：
+
+| 联动流程 | 说明 |
+|---|---|
+| **Gallery → GenerateUI** | 在 Gallery 中点击图像的 **Load GenUI** 按钮，即可将其嵌入的工作流直接加载到 GenerateUI 标签页，无需手动导出 JSON |
+| **Gallery → Metadata** | 详情面板的 **Metadata 标签页**自动从所选图像的嵌入工作流中提取并展示模型、LoRA 和提示词信息 |
+| **Metadata → GenUI / Prompt** | 在 Metadata 标签页中，点击 **GenUI:P/N** 可将提示词推送至 GenerateUI，点击 **Prompt:P/N** 可设置 Prompt 标签页的预设 |
+| **Library（I 标签页）→ 画布** | 从 Information 标签页将模型或提示词直接拖到画布，数秒内即可完成工作流的构建或扩展 |
+
+从一张参考图像出发，在浏览器内即可完成模型、LoRA、提示词的全部配置，一键重现生成设置。
 
 ---
 

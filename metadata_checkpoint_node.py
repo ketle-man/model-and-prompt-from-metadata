@@ -24,8 +24,9 @@ def _load_ckpt(ckpt_name, vae_name):
 
 def _encode(clip, text):
     tokens = clip.tokenize(text)
-    cond, pooled = clip.encode_from_tokens(tokens, return_pooled=True)
-    return [[cond, {"pooled_output": pooled}]]
+    output = clip.encode_from_tokens(tokens, return_pooled=True, return_dict=True)
+    cond = output.pop("cond")
+    return [[cond, output]]
 
 
 def _parse_metadata(metadata_json):
@@ -175,11 +176,11 @@ class CLIPTextEncodeEditPlus:
         return {
             "required": {
                 "clip":      ("CLIP",),
-                "text1":     ("STRING", {"forceInput": True}),
                 "text_edit": ("STRING", {"default": ""}),
-                "mode":      (["RAW", "EDIT", "+af", "+bf"],),
+                "mode":      (["RAW", "EDIT", "front", "back"],),
             },
             "optional": {
+                "text1": ("STRING", {"forceInput": True}),
                 "text2": ("STRING", {"forceInput": True}),
             }
         }
@@ -190,23 +191,23 @@ class CLIPTextEncodeEditPlus:
     CATEGORY = "conditioning"
     DESCRIPTION = (
         "Encodes a prompt with CLIP and outputs CONDITIONING. "
-        "RAW mode uses text1 as-is; EDIT mode uses the manually edited version. "
-        "+af/+bf inserts text2 (or EDIT text if text2 is not connected) before/after text1 with a comma separator."
+        "RAW: uses text1 as-is. EDIT: uses text_edit as-is. "
+        "front: places text2 (or text_edit) before text1. back: places text2 (or text_edit) after text1."
     )
 
-    def encode(self, clip, text1, text_edit, mode, text2=None):
+    def encode(self, clip, text_edit, mode, text1=None, text2=None):
         if mode == "RAW":
-            selected = text1
+            selected = text1 or ""
         elif mode == "EDIT":
             selected = text_edit
-        elif mode == "+bf":
+        elif mode == "front":
             insert = text2 if text2 is not None else text_edit
-            selected = insert + "," + text1
-        elif mode == "+af":
+            selected = insert + ", " + (text1 or "")
+        elif mode == "back":
             insert = text2 if text2 is not None else text_edit
-            selected = text1 + "," + insert
+            selected = (text1 or "") + ", " + insert
         else:
-            selected = text1
+            selected = text1 or ""
         return (_encode(clip, selected), selected)
 
 
