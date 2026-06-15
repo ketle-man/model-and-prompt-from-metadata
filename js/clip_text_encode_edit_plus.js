@@ -50,7 +50,7 @@ app.registerExtension({
 			const container = document.createElement("div");
 			container.style.cssText = "padding:4px 6px;box-sizing:border-box;width:100%;";
 
-			// ---- ボタン行: RAW / EDIT / +af / +bf ----
+			// ---- ボタン行: RAW / EDIT / front / back ----
 			const btnRow = document.createElement("div");
 			btnRow.style.cssText = "display:flex;gap:4px;margin-bottom:5px;";
 
@@ -63,13 +63,13 @@ app.registerExtension({
 				return b;
 			}
 
-			const rawBtn  = makeBtn("RAW");
-			const editBtn = makeBtn("EDIT");
-			const bfBtn   = makeBtn("+bf");
-			const afBtn   = makeBtn("+af");
-			btnRow.append(rawBtn, editBtn, bfBtn, afBtn);
+			const rawBtn   = makeBtn("RAW");
+			const editBtn  = makeBtn("EDIT");
+			const frontBtn = makeBtn("front");
+			const backBtn  = makeBtn("back");
+			btnRow.append(rawBtn, editBtn, frontBtn, backBtn);
 
-			const BTN_MAP = { "RAW": rawBtn, "EDIT": editBtn, "+bf": bfBtn, "+af": afBtn };
+			const BTN_MAP = { "RAW": rawBtn, "EDIT": editBtn, "front": frontBtn, "back": backBtn };
 
 			function applyMode(mode) {
 				for (const btn of Object.values(BTN_MAP)) {
@@ -88,10 +88,10 @@ app.registerExtension({
 				node.setDirtyCanvas(true, true);
 			}
 
-			rawBtn.addEventListener("click",  () => applyMode("RAW"));
-			editBtn.addEventListener("click", () => applyMode("EDIT"));
-			afBtn.addEventListener("click",   () => applyMode("+af"));
-			bfBtn.addEventListener("click",   () => applyMode("+bf"));
+			rawBtn.addEventListener("click",   () => applyMode("RAW"));
+			editBtn.addEventListener("click",  () => applyMode("EDIT"));
+			frontBtn.addEventListener("click", () => applyMode("front"));
+			backBtn.addEventListener("click",  () => applyMode("back"));
 
 			// ---- EDIT テキストエリア ----
 			const editLbl = document.createElement("div");
@@ -126,7 +126,7 @@ app.registerExtension({
 				const text2Slot = node.inputs?.findIndex((i) => i.name === "text2");
 				const isConnected = text2Slot >= 0 && node.inputs[text2Slot]?.link != null;
 				editArea.style.opacity = isConnected ? "0.4" : "1";
-				editArea.placeholder   = isConnected ? "text2 connected — +af/+bf will use text2" : "";
+				editArea.placeholder   = isConnected ? "text2 connected — front/back will use text2" : "";
 			};
 
 			// ---- DOM ウィジェット登録 ----
