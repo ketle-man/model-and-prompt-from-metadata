@@ -1,4 +1,10 @@
 import json
+import os
+
+import numpy as np
+import torch
+from PIL import Image, ImageOps
+
 import folder_paths
 import comfy.sd
 import comfy.utils
@@ -36,6 +42,23 @@ def _parse_metadata(metadata_json):
         return {}
 
 
+def _load_image_tensor(image_file):
+    """ドロップされた画像（input フォルダにアップロード済み）を IMAGE テンソルとして読み込む。
+    未ドロップ・ファイル消失時は黒のプレースホルダー画像を返す。"""
+    if image_file:
+        try:
+            path = folder_paths.get_annotated_filepath(image_file)
+            if path and os.path.isfile(path):
+                img = Image.open(path)
+                img = ImageOps.exif_transpose(img)
+                img = img.convert("RGB")
+                arr = np.asarray(img, dtype=np.float32) / 255.0
+                return torch.from_numpy(arr)[None,]
+        except Exception:
+            pass
+    return torch.zeros((1, 64, 64, 3), dtype=torch.float32)
+
+
 class ImageMetadataCheckpointLoader:
     @classmethod
     def INPUT_TYPES(s):
@@ -48,18 +71,19 @@ class ImageMetadataCheckpointLoader:
                     "tooltip": "VAE to use. Select 'None' to use the VAE embedded in the checkpoint.",
                 }),
                 "_metadata_json": ("STRING", {"default": ""}),
+                "_image_file": ("STRING", {"default": ""}),
             }
         }
 
-    RETURN_TYPES = ("MODEL", "CLIP", "VAE", "METADATA")
-    RETURN_NAMES = ("model", "clip", "vae", "metadata")
+    RETURN_TYPES = ("MODEL", "CLIP", "VAE", "METADATA", "IMAGE")
+    RETURN_NAMES = ("model", "clip", "vae", "metadata", "image")
     FUNCTION = "load_checkpoint"
     CATEGORY = "loaders"
-    DESCRIPTION = "Loads a checkpoint model and optional VAE. Drop a ComfyUI-generated PNG or workflow JSON onto the node to auto-detect and select the model from its metadata."
+    DESCRIPTION = "Loads a checkpoint model and optional VAE. Drop a ComfyUI-generated PNG or workflow JSON onto the node to auto-detect and select the model from its metadata. The dropped image is also available from the image output."
 
-    def load_checkpoint(self, ckpt_name, vae_name, _metadata_json=""):
+    def load_checkpoint(self, ckpt_name, vae_name, _metadata_json="", _image_file=""):
         model, clip, vae = _load_ckpt(ckpt_name, vae_name)
-        return (model, clip, vae, _parse_metadata(_metadata_json))
+        return (model, clip, vae, _parse_metadata(_metadata_json), _load_image_tensor(_image_file))
 
 
 class ImageMetadataPromptLoader:
@@ -82,6 +106,7 @@ class ImageMetadataPromptLoader:
                     "tooltip": "Negative prompt text. Set automatically when you click a detected prompt above.",
                 }),
                 "_metadata_json": ("STRING", {"default": ""}),
+                "_image_file": ("STRING", {"default": ""}),
             }
         }
 
@@ -89,19 +114,19 @@ class ImageMetadataPromptLoader:
         "MODEL", "CLIP", "VAE",
         "CONDITIONING", "CONDITIONING",
         "STRING", "STRING",
-        "METADATA",
+        "METADATA", "IMAGE",
     )
     RETURN_NAMES = (
         "model", "clip", "vae",
         "positive", "negative",
         "positive_text", "negative_text",
-        "metadata",
+        "metadata", "image",
     )
     FUNCTION = "load"
     CATEGORY = "loaders"
-    DESCRIPTION = "Loads a checkpoint model, VAE, and encodes positive/negative prompts. Drop a ComfyUI-generated PNG or workflow JSON onto the node to auto-detect the model and prompts from its metadata."
+    DESCRIPTION = "Loads a checkpoint model, VAE, and encodes positive/negative prompts. Drop a ComfyUI-generated PNG or workflow JSON onto the node to auto-detect the model and prompts from its metadata. The dropped image is also available from the image output."
 
-    def load(self, ckpt_name, vae_name, positive_text, negative_text, _metadata_json=""):
+    def load(self, ckpt_name, vae_name, positive_text, negative_text, _metadata_json="", _image_file=""):
         model, clip, vae = _load_ckpt(ckpt_name, vae_name)
         return (
             model, clip, vae,
@@ -110,6 +135,7 @@ class ImageMetadataPromptLoader:
             positive_text,
             negative_text,
             _parse_metadata(_metadata_json),
+            _load_image_tensor(_image_file),
         )
 
 

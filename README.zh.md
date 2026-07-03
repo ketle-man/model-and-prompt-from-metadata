@@ -47,6 +47,7 @@
 | model | MODEL | 已加载的模型 |
 | clip | CLIP | CLIP |
 | vae | VAE | VAE（选择"None"时使用 Checkpoint 内置 VAE）|
+| image | IMAGE | 拖放的图像（未拖放时为 64x64 黑色图像）|
 
 ---
 
@@ -67,6 +68,7 @@
 | negative | CONDITIONING | 负向条件 |
 | positive_text | STRING | 正向提示词（原始文本）|
 | negative_text | STRING | 负向提示词（原始文本）|
+| image | IMAGE | 拖放的图像（未拖放时为 64x64 黑色图像）|
 
 ---
 
@@ -133,6 +135,7 @@
 4. **若仅检测到 1 个 Checkpoint 且已安装，则自动选中。**
 5. **若仅检测到 1 个 VAE 且已安装，也会自动选中。** 若工作流中没有 VAELoader，则自动选择"None"。如需手动修改，请从列表中选择。
 6. **若仅检测到 1 个提示词，则自动选中。** 检测到多个时，点击选中并在下方预览区查看完整内容。
+7. **拖放图像后，拖放区将切换为图像预览**，该图像可从 `image` 输出获取。点击预览可将其关闭，检测结果和 `image` 输出也会随之清除。
 
 ### CLIP Text Encode edit+
 

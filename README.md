@@ -47,6 +47,7 @@ Drop a PNG, WebP, or JSON to load the checkpoint and VAE.
 | model | MODEL | Loaded model |
 | clip | CLIP | CLIP |
 | vae | VAE | VAE (uses checkpoint's built-in VAE when "None" is selected) |
+| image | IMAGE | The dropped image (a 64x64 black image when nothing is dropped) |
 
 ---
 
@@ -67,6 +68,7 @@ In addition to the checkpoint and VAE, also extracts and encodes positive/negati
 | negative | CONDITIONING | Negative conditioning |
 | positive_text | STRING | Positive prompt (raw text) |
 | negative_text | STRING | Negative prompt (raw text) |
+| image | IMAGE | The dropped image (a 64x64 black image when nothing is dropped) |
 
 ---
 
@@ -133,6 +135,7 @@ A CLIP encoder with four modes: use the raw received text (RAW), a manually edit
 4. **If exactly one checkpoint is detected and installed, it is auto-selected.**
 5. **If exactly one VAE is detected and installed, it is also auto-selected.** If the workflow contains no VAELoader, "None" is auto-selected. You can change the selection manually from the list.
 6. **If exactly one prompt is detected, it is auto-selected.** If multiple prompts are found, click one to select it and preview the full text below.
+7. **When an image is dropped, the drop zone switches to an image preview**, and the image becomes available from the `image` output. Click the preview to dismiss it; the detected results and the `image` output are cleared as well.
 
 ### CLIP Text Encode edit+
 

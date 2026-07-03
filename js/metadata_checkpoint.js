@@ -1,5 +1,5 @@
 import { app } from "../../scripts/app.js";
-import { extractAllMetadata, findBestMatch, MAX_FILE_SIZE } from "./workflow_utils.js";
+import { extractAllMetadata, findBestMatch, MAX_FILE_SIZE, isImageFile, uploadImageFile } from "./workflow_utils.js";
 import { t, VAE_NONE_VALUE } from "./i18n.js";
 
 app.registerExtension({
@@ -59,6 +59,56 @@ app.registerExtension({
 			const ckptSec = makeSection();
 			const vaeSec = makeSection();
 
+			// ---- 画像プレビューゾーン ----
+			const previewZone = document.createElement("div");
+			previewZone.style.cssText =
+				"display:none;border-radius:6px;overflow:hidden;" +
+				"cursor:pointer;position:relative;box-sizing:border-box;" +
+				"background:#111;";
+
+			const previewImg = document.createElement("img");
+			previewImg.style.cssText =
+				"width:100%;height:auto;max-height:200px;object-fit:contain;" +
+				"display:block;border-radius:6px;";
+
+			const previewOverlay = document.createElement("div");
+			previewOverlay.style.cssText =
+				"position:absolute;bottom:0;left:0;right:0;" +
+				"background:linear-gradient(transparent,rgba(0,0,0,0.75));" +
+				"color:#ccc;font-size:9px;padding:12px 6px 4px;" +
+				"text-align:center;opacity:0;transition:opacity 0.2s;" +
+				"pointer-events:none;";
+			previewOverlay.textContent = "Click to clear";
+
+			previewZone.append(previewImg, previewOverlay);
+			previewZone.addEventListener("mouseenter", () => previewOverlay.style.opacity = "1");
+			previewZone.addEventListener("mouseleave", () => previewOverlay.style.opacity = "0");
+			previewZone.addEventListener("click", () => {
+				// プレビューを解除してドロップゾーンに戻す
+				previewImg.src = "";
+				previewZone.style.display = "none";
+				zone.style.display = "flex";
+				mainTxt.style.display = "";
+				subTxt.style.display = "";
+				statusTxt.textContent = "";
+				// セクション類もリセット
+				ckptSec.list.innerHTML = "";
+				vaeSec.list.innerHTML = "";
+				ckptSec.section.style.display = "none";
+				vaeSec.section.style.display = "none";
+				infoList.innerHTML = "";
+				infoSection.style.display = "none";
+				infoNote.style.display = "none";
+				ckptVisibleCount = 0;
+				vaeVisibleCount = 0;
+				infoVisibleCount = 0;
+				imgPreviewH = 0;
+				uploadSeq++;
+				setImageFileWidget("");
+				refreshNodeSize();
+			});
+			container.appendChild(previewZone);
+
 			// ---- diffusion_models / text_encoders 情報セクション ----
 			const infoSection = document.createElement("div");
 			infoSection.style.cssText = "display:none;margin-top:5px;";
@@ -87,10 +137,11 @@ app.registerExtension({
 				statusTxt.style.color = color;
 			}
 
-			// ---- _metadata_json ウィジェットを非表示 ----
+			// ---- _metadata_json / _image_file ウィジェットを非表示 ----
 			setTimeout(() => {
-				const mw = node.widgets?.find((w) => w.name === "_metadata_json");
-				if (mw) {
+				for (const name of ["_metadata_json", "_image_file"]) {
+					const mw = node.widgets?.find((w) => w.name === name);
+					if (!mw) continue;
 					mw.type = "hidden";
 					mw.hidden = true;
 					mw.computeSize = () => [0, -4];
@@ -103,6 +154,7 @@ app.registerExtension({
 			const ITEM_H = 26, DROP_H = 76, SECTION_H = 22, MAX_VISIBLE = 4;
 			const NOTE_H = 20, MAX_INFO = 4, MIN_W = 286;
 			let ckptVisibleCount = 0, vaeVisibleCount = 0, infoVisibleCount = 0;
+			let imgPreviewH = 0;
 
 			function refreshNodeSize() {
 				const s = node.computeSize();
@@ -290,6 +342,54 @@ app.registerExtension({
 				return visible;
 			}
 
+			// ---- ドロップ画像を IMAGE 出力用にアップロード ----
+			let uploadSeq = 0;
+
+			function setImageFileWidget(value) {
+				const iw = node.widgets?.find((w) => w.name === "_image_file");
+				if (iw) iw.value = value;
+			}
+
+			function uploadDroppedImage(file) {
+				setImageFileWidget("");
+				if (!isImageFile(file)) return;
+				const seq = ++uploadSeq;
+				uploadImageFile(file).then((path) => {
+					if (path && seq === uploadSeq) setImageFileWidget(path);
+				}).catch((err) => {
+					console.warn("[MetadataCheckpoint] image upload failed", err);
+				});
+			}
+
+			// ---- 画像プレビュー表示 ----
+			function showImagePreview(file) {
+				if (!isImageFile(file)) {
+					// JSON: ゾーン内にアイコン＋ファイル名を表示
+					mainTxt.textContent = "{ }";
+					mainTxt.style.cssText = "font-size:18px;font-weight:bold;pointer-events:none;color:#7af;";
+					subTxt.textContent = file.name;
+					subTxt.style.cssText = "font-size:10px;pointer-events:none;color:#aaa;" +
+						"overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%;";
+					previewZone.style.display = "none";
+					zone.style.display = "flex";
+					imgPreviewH = 0;
+					return;
+				}
+				// 画像: プレビューゾーンを表示しドロップゾーンを隠す
+				const url = URL.createObjectURL(file);
+				previewImg.onload = () => {
+					URL.revokeObjectURL(url);
+					// 実際のレンダリング高さを計測してサイズ更新
+					const ratio = previewImg.naturalHeight / previewImg.naturalWidth;
+					const containerW = container.offsetWidth || 286;
+					imgPreviewH = Math.min(Math.round(containerW * ratio), 200);
+					refreshNodeSize();
+				};
+				previewImg.src = url;
+				previewZone.style.display = "block";
+				zone.style.display = "none";
+			}
+
 			// ---- ファイル処理 ----
 			async function handleFile(file) {
 				if (!file) return;
@@ -308,6 +408,8 @@ app.registerExtension({
 				ckptVisibleCount = 0;
 				vaeVisibleCount = 0;
 				infoVisibleCount = 0;
+				showImagePreview(file);
+				uploadDroppedImage(file);
 
 				try {
 					const meta = await extractAllMetadata(file);
@@ -373,7 +475,9 @@ app.registerExtension({
 			);
 
 			domWidget.computeSize = function (width) {
-				const zoneH = (zone.offsetHeight || (DROP_H - 8)) + 8;
+				const zoneH = previewZone.style.display !== "none"
+					? imgPreviewH + 8
+					: (zone.offsetHeight || (DROP_H - 8)) + 8;
 				let h = zoneH;
 				if (ckptVisibleCount > 0) h += 6 + SECTION_H + ckptVisibleCount * ITEM_H;
 				if (vaeVisibleCount > 0) h += 6 + SECTION_H + vaeVisibleCount * ITEM_H;

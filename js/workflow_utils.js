@@ -927,3 +927,25 @@ export function findBestMatch(detected, values) {
 		) ?? null
 	);
 }
+
+// ---- 画像アップロード ----
+
+import { api } from "../../scripts/api.js";
+
+export function isImageFile(file) {
+	return file.type === "image/png" || file.type === "image/webp" ||
+		file.name.toLowerCase().endsWith(".png") || file.name.toLowerCase().endsWith(".webp");
+}
+
+// ドロップされた画像を ComfyUI の input フォルダへアップロードし、
+// Python 側で参照できるパス（subfolder/filename）を返す。失敗時は null。
+export async function uploadImageFile(file) {
+	const body = new FormData();
+	body.append("image", file);
+	body.append("subfolder", "metadata_drop");
+	const resp = await api.fetchApi("/upload/image", { method: "POST", body });
+	if (!resp.ok) return null;
+	const data = await resp.json();
+	if (!data?.name) return null;
+	return data.subfolder ? `${data.subfolder}/${data.name}` : data.name;
+}
