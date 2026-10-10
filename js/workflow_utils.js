@@ -263,21 +263,22 @@ export function extractVAEs(workflow) {
 	);
 }
 
-// ---- diffusion_models 抽出 (UNETLoader / UnetLoaderGGUF) ----
+// ---- diffusion_models 抽出 (UNETLoader / UnetLoaderGGUF / UNETLoaderGGUF) ----
+
+const UNET_LOADER_TYPES = new Set(["UNETLoader", "UnetLoaderGGUF", "UNETLoaderGGUF"]);
 
 export function extractDiffusionModels(workflow) {
 	if (!workflow || typeof workflow !== "object") return [];
 	if (Array.isArray(workflow.nodes)) {
 		return collectUnique(
 			collectAllNodes(workflow)
-				.filter((n) => n.type === "UNETLoader" || n.type === "UnetLoaderGGUF")
+				.filter((n) => UNET_LOADER_TYPES.has(n.type))
 				.map((n) => n.widgets_values?.[0])
 		);
 	}
 	return collectUnique(
 		Object.values(workflow)
-			.filter((n) => n && typeof n === "object" &&
-				(n.class_type === "UNETLoader" || n.class_type === "UnetLoaderGGUF"))
+			.filter((n) => n && typeof n === "object" && UNET_LOADER_TYPES.has(n.class_type))
 			.map((n) => n.inputs?.unet_name)
 	);
 }
@@ -339,10 +340,13 @@ export function extractLoRAs(workflow) {
 		if (!name || typeof name !== "string" || name === "None") return;
 		if (seen.has(name)) return;
 		seen.add(name);
+		// 強度が文字列で保存されている場合もあるため数値に変換する
+		const smNum = parseFloat(sm);
+		const scNum = parseFloat(sc);
 		results.push({
 			name,
-			strength_model: typeof sm === "number" ? sm : 1.0,
-			strength_clip: typeof sc === "number" ? sc : 1.0,
+			strength_model: isNaN(smNum) ? 1.0 : smNum,
+			strength_clip: isNaN(scNum) ? 1.0 : scNum,
 		});
 	}
 
@@ -393,8 +397,9 @@ export function extractLoRAs(workflow) {
 					);
 				}
 			} else if (ct === "Lora Loader (LoraManager)") {
-				// inputs.loras.__value__ = [{name, strength, active, clipStrength}, ...]
-				const loraList = node.inputs?.loras?.__value__;
+				// inputs.loras.__value__ = [{name, strength, active, clipStrength}, ...]（配列そのものの場合もある）
+				const lorasData = node.inputs?.loras;
+				const loraList = lorasData?.__value__ ?? (Array.isArray(lorasData) ? lorasData : null);
 				if (Array.isArray(loraList)) {
 					for (const lora of loraList) {
 						if (lora?.active === false) continue;
@@ -409,32 +414,88 @@ export function extractLoRAs(workflow) {
 }
 
 // ---- プロンプト抽出（Positive / Negative） ----
+// ComfyUI-Workflow-Studio の metadata-tab.js と同じ抽出ロジック。
+// 戻り値: { positives, negatives }。positive / negative を判別できない場合は
+// 同じテキスト一覧を両方に入れて返す（UI 側はこれを判別不能として扱う）。
 
 export function extractPrompts(workflow) {
 	if (!workflow || typeof workflow !== "object") return { positives: [], negatives: [] };
-	return Array.isArray(workflow.nodes)
+	const result = Array.isArray(workflow.nodes)
 		? extractPromptsLiteGraph(workflow)
 		: extractPromptsAPI(workflow);
+	if (result.texts) {
+		return { positives: result.texts, negatives: result.texts };
+	}
+	return result;
 }
 
-// ---- API 形式: CLIPTextEncode の text 入力がノードリンクの場合にテキストを解決 ----
+function isPromptStylerNode(classType) {
+	return classType.includes("PromptStyler");
+}
 
-function resolveLinkedText(workflow, srcId, slot) {
+// LiveChatStream (ComfyUI-LiveChatStream) の出力スロット順に対応する入力名
+// (positive→prompt_text, negative→negative_text, response→response_text, ...)
+const LIVE_CHAT_STREAM_OUTPUT_KEYS = ["prompt_text", "negative_text", "response_text", "chat_p_text", "chat_n_text", "thinking_text"];
+
+// ---- CLIPTextEncodeEditPlus の結合ルール（metadata_checkpoint_node.py の encode() と同じ） ----
+// RAW: text1 のみ / EDIT: text_edit のみ / front・back: text2（未接続なら text_edit）を text1 の前・後に結合
+
+function resolveEditPlusText(mode, textEdit, text1, text2) {
+	const t1 = typeof text1 === "string" ? text1 : "";
+	const edit = typeof textEdit === "string" ? textEdit : "";
+	const insert = typeof text2 === "string" && text2 !== "" ? text2 : edit;
+	switch (mode) {
+		case "RAW": return t1;
+		case "EDIT": return edit;
+		case "front": return t1 ? `${insert}, ${t1}` : insert;
+		case "back": return t1 ? `${t1}, ${insert}` : insert;
+		default: return t1 || edit;
+	}
+}
+
+// ---- API 形式: リンク参照 [srcNodeId, slot] からテキストを解決 ----
+
+function resolveLinkedText(workflow, srcId, slot, depth = 0) {
+	if (depth > 6) return null;
 	const src = workflow[String(srcId)];
 	if (!src || typeof src !== "object") return null;
 	const ct = src.class_type ?? "";
 	// SDXLPromptStyler 系: slot 0 = text_positive, slot 1 = text_negative
-	if (ct.includes("PromptStyler")) {
+	if (isPromptStylerNode(ct)) {
 		const v = slot === 0 ? src.inputs?.text_positive : src.inputs?.text_negative;
 		return (v && typeof v === "string") ? v : null;
 	}
-	// 汎用: slot 0 系は text_positive / text、slot 1 系は text_negative / text_l
+	// LiveChatStream: 各出力は同名 + "_text" の非表示ウィジェットの値を返すだけ
+	if (ct === "LiveChatStream") {
+		const key = LIVE_CHAT_STREAM_OUTPUT_KEYS[slot];
+		const v = key ? src.inputs?.[key] : undefined;
+		return (typeof v === "string" && v) ? v : null;
+	}
+	// ComfySwitchNode (If/Else Switch): 片方は LLM ノード等で静的に解決できないため、
+	// on_false / on_true の両方を試してリテラルに解決できた方を採用する
+	if (ct === "ComfySwitchNode") {
+		for (const key of ["on_false", "on_true"]) {
+			const v = src.inputs?.[key];
+			if (Array.isArray(v)) {
+				const text = resolveLinkedText(workflow, v[0], v[1] ?? 0, depth + 1);
+				if (text) return text;
+			} else if (typeof v === "string" && v) {
+				return v;
+			}
+		}
+		return null;
+	}
+	// 汎用: "value" = PrimitiveString(Multiline)、"source" = PreviewAny、"string_a" = StringConcatenate
 	const keys = slot === 0
-		? ["text_positive", "text", "text_g", "prompt"]
-		: ["text_negative", "text_l"];
+		? ["text_positive", "text", "text_g", "prompt", "value", "source", "string_a"]
+		: ["text_negative", "text_l", "source", "string_a"];
 	for (const k of keys) {
 		const v = src.inputs?.[k];
-		if (v && typeof v === "string") return v;
+		if (typeof v === "string" && v) return v;
+		if (Array.isArray(v)) {
+			const text = resolveLinkedText(workflow, v[0], v[1] ?? 0, depth + 1);
+			if (text) return text;
+		}
 	}
 	return null;
 }
@@ -462,19 +523,42 @@ function extractPromptsAPI(workflow) {
 	const textMap = new Map();
 	for (const [id, node] of Object.entries(workflow)) {
 		if (!node || typeof node !== "object") continue;
-		if (!isTextEncoderNode(node.class_type ?? "")) continue;
+		const ct = node.class_type ?? "";
 
+		if (ct === "CLIPTextEncodeEditPlus") {
+			const resolveField = (key) => {
+				const v = node.inputs?.[key];
+				if (typeof v === "string") return v;
+				if (Array.isArray(v)) return resolveLinkedText(workflow, v[0], v[1] ?? 0);
+				return null;
+			};
+			const combined = resolveEditPlusText(
+				node.inputs?.mode, node.inputs?.text_edit, resolveField("text1"), resolveField("text2"),
+			);
+			if (combined) textMap.set(id, combined);
+			continue;
+		}
+
+		// MiniMaxH3ImageToVideo 等の動画生成ノード: 自ノードの prompt 入力に直接テキストを持つ
+		if (typeof node.inputs?.prompt === "string" && /ImageToVideo|TextToVideo/i.test(ct)) {
+			textMap.set(id, node.inputs.prompt);
+			continue;
+		}
+
+		if (!isTextEncoderNode(ct)) continue;
+
+		// "prompt" は TextEncodeQwenImageEdit(Plus) / TextEncodeBooguEdit 等の Image Edit 系が使うキー
 		const rawText =
 			node.inputs?.text ??
 			node.inputs?.text_g ??
+			node.inputs?.prompt ??
 			node.inputs?.text_l ??
 			null;
 
 		if (rawText && typeof rawText === "string") {
 			textMap.set(id, rawText);
 		} else if (Array.isArray(rawText)) {
-			// リンク参照 [srcNodeId, slot] → リンク先ノードからテキストを解決
-			const text = resolveLinkedText(workflow, rawText[0], rawText[1]);
+			const text = resolveLinkedText(workflow, rawText[0], rawText[1] ?? 0);
 			if (text) textMap.set(id, text);
 		}
 	}
@@ -488,70 +572,109 @@ function extractPromptsAPI(workflow) {
 		if (!isSamplerNode(node.class_type ?? "")) continue;
 
 		foundSampler = true;
-		const inputs = node.inputs ?? {};
 
-		for (const [key, val] of Object.entries(inputs)) {
+		// SamplerCustomAdvanced は positive/negative を直接持たず、guider 入力の先の
+		// CFGGuider / DualCFGGuider / BasicGuider が持っているため、そちらの入力を走査する
+		let inputsToScan = node.inputs ?? {};
+		let viaBasicGuider = false;
+		if (Array.isArray(node.inputs?.guider)) {
+			const guiderNode = workflow[String(node.inputs.guider[0])];
+			if (guiderNode?.inputs) inputsToScan = guiderNode.inputs;
+			viaBasicGuider = guiderNode?.class_type === "BasicGuider";
+		}
+
+		for (const [key, val] of Object.entries(inputsToScan)) {
 			if (!Array.isArray(val)) continue;
-			const text = textMap.get(String(val[0]));
-			if (!text) continue;
 
-			if (key === "positive" || key.startsWith("positive")) {
-				positives.add(text);
-			} else if (key === "negative" || key.startsWith("negative")) {
-				negatives.add(text);
+			// DualCFGGuider: cond1 が positive 側 / BasicGuider: conditioning が positive
+			const isPos = key === "positive" || key === "cond1" || key.startsWith("positive") ||
+				(viaBasicGuider && key === "conditioning");
+			const isNeg = key === "negative" || key.startsWith("negative");
+			if (!isPos && !isNeg) continue;
+
+			// TextEncodeMageFlowEdit / TextEncodeBooguEdit: 1 ノードに prompt と negative_prompt の両方を持つ
+			const srcNode = workflow[String(val[0])];
+			if (srcNode?.class_type === "TextEncodeMageFlowEdit" || srcNode?.class_type === "TextEncodeBooguEdit") {
+				const text = isPos ? srcNode.inputs?.prompt : srcNode.inputs?.negative_prompt;
+				if (text && typeof text === "string") (isPos ? positives : negatives).add(text);
+				continue;
 			}
+
+			// InstructPixToPixConditioning: 自身の positive/negative 入力の先がテキストエンコーダー
+			const innerKey = isPos ? "positive" : "negative";
+			const resolvedId = srcNode?.class_type === "InstructPixToPixConditioning" &&
+				Array.isArray(srcNode.inputs?.[innerKey])
+				? String(srcNode.inputs[innerKey][0])
+				: String(val[0]);
+
+			const text = textMap.get(resolvedId);
+			if (!text) continue;
+			(isPos ? positives : negatives).add(text);
 		}
 	}
 
-	// フォールバック: サンプラーが見つからないか両方空の場合 → 全テキストを両セクションに表示
+	// フォールバック: サンプラーが見つからないか両方空の場合 → 判別不能テキストとして返す
 	if (!foundSampler || (positives.size === 0 && negatives.size === 0)) {
-		const all = [...textMap.values()];
-		return { positives: all, negatives: all };
+		const all = [...textMap.values()].filter((t) => t && t.trim());
+		return { positives: [], negatives: [], texts: all };
 	}
 
 	return { positives: [...positives], negatives: [...negatives] };
 }
 
-// ---- LiteGraph 形式（.json ワークフローファイル等） ----
+// ---- LiteGraph 形式: リンクを辿ってテキストを解決（中継ノードにも対応） ----
 
-function extractPromptsLiteGraph(workflow) {
-	const { nodes, links } = workflow;
-	if (!Array.isArray(nodes)) return { positives: [], negatives: [] };
+function resolveLinkedTextInNodeSet(nodeMap, linkOrigin, linkSlot, srcId, slot, depth = 0) {
+	if (depth > 6) return null;
+	const srcNode = nodeMap.get(srcId);
+	if (!srcNode) return null;
+	const srcType = srcNode.type ?? "";
 
-	// ImageMetadataPromptLoader: widgets_values[2]=positive, [3]=negative
-	const metaNodes = nodes.filter((n) => n.type === "ImageMetadataPromptLoader");
-	if (metaNodes.length > 0) {
-		const positives = new Set();
-		const negatives = new Set();
-		for (const n of metaNodes) {
-			const pos = n.widgets_values?.[2];
-			const neg = n.widgets_values?.[3];
-			if (pos && typeof pos === "string") positives.add(pos);
-			if (neg && typeof neg === "string") negatives.add(neg);
-		}
-		if (positives.size > 0 || negatives.size > 0) {
-			return { positives: [...positives], negatives: [...negatives] };
-		}
+	if (isPromptStylerNode(srcType)) {
+		const v = srcNode.widgets_values?.[slot];
+		return (v && typeof v === "string") ? v : null;
 	}
 
-	// WFS_PromptText (Workflow Studio プロンプトプリセットノード)
-	// widgets_values[0]=positive, [1]=negative  title=プリセット名
-	const wfsPromptNodes = nodes.filter((n) => n.type === "WFS_PromptText");
-	if (wfsPromptNodes.length > 0) {
-		const positives = new Set();
-		const negatives = new Set();
-		for (const n of wfsPromptNodes) {
-			const pos = n.widgets_values?.[0];
-			const neg = n.widgets_values?.[1];
-			if (pos && typeof pos === "string") positives.add(pos);
-			if (neg && typeof neg === "string") negatives.add(neg);
+	// ComfySwitchNode: on_false / on_true の両方を試す
+	if (srcType === "ComfySwitchNode" && Array.isArray(srcNode.inputs)) {
+		for (const name of ["on_false", "on_true"]) {
+			const inp = srcNode.inputs.find((i) => i.name === name);
+			if (inp?.link == null) continue;
+			const originId = linkOrigin.get(inp.link);
+			if (originId == null) continue;
+			const text = resolveLinkedTextInNodeSet(
+				nodeMap, linkOrigin, linkSlot, originId, linkSlot.get(inp.link) ?? 0, depth + 1,
+			);
+			if (text) return text;
 		}
-		if (positives.size > 0 || negatives.size > 0) {
-			return { positives: [...positives], negatives: [...negatives] };
-		}
+		return null;
 	}
 
-	// ノードマップ: id -> node
+	// WFS_PromptText / PrimitiveStringMultiline 等、ウィジェットに文字列を持つノード
+	const v = srcNode.widgets_values?.[slot] ?? srcNode.widgets_values?.[0];
+	if (v && typeof v === "string") return v;
+
+	// さらにリンクされている場合（StringReplace / PreviewAny / StringConcatenate 等の中継ノード）
+	if (Array.isArray(srcNode.inputs)) {
+		const nextInput = srcNode.inputs.find((i) =>
+			["text", "value", "prompt", "string", "source", "string_a"].includes(i.name)
+		);
+		if (nextInput?.link != null) {
+			const originId = linkOrigin.get(nextInput.link);
+			if (originId != null) {
+				return resolveLinkedTextInNodeSet(
+					nodeMap, linkOrigin, linkSlot, originId, linkSlot.get(nextInput.link) ?? 0, depth + 1,
+				);
+			}
+		}
+	}
+	return null;
+}
+
+// ---- LiteGraph 形式: テキストエンコーダー + サンプラーでプロンプト抽出（トップレベル・サブグラフ共用） ----
+// サンプラーが見つかった場合のみ非 null を返す
+
+function extractPromptsFromNodeSet(nodes, links) {
 	const nodeMap = new Map();
 	for (const n of nodes) nodeMap.set(n.id, n);
 
@@ -576,32 +699,40 @@ function extractPromptsLiteGraph(workflow) {
 		}
 	}
 
+	const resolveInput = (node, name) => {
+		if (!Array.isArray(node.inputs)) return null;
+		const inp = node.inputs.find((i) => i.name === name);
+		if (inp?.link == null) return null;
+		const originId = linkOrigin.get(inp.link);
+		if (originId == null) return null;
+		return resolveLinkedTextInNodeSet(nodeMap, linkOrigin, linkSlot, originId, linkSlot.get(inp.link) ?? 0);
+	};
+
 	// テキストエンコーダーノードのマップ: id -> text
 	const textMap = new Map();
 	for (const node of nodes) {
-		if (!isTextEncoderNode(node.type ?? "")) continue;
-		// CLIPTextEncodeSDXL は [text_g, text_l, width, height, ...] の場合もある
-		const text = node.widgets_values?.[0];
-		if (text && typeof text === "string") {
-			textMap.set(node.id, text);
-		} else if (Array.isArray(node.inputs)) {
-			// テキスト入力がリンクの場合 → リンク先ノードから解決
-			const textInput = node.inputs.find(
-				(inp) => inp.name === "text" || inp.name === "text_g"
+		const type = node.type ?? "";
+
+		if (type === "CLIPTextEncodeEditPlus") {
+			// widgets_values: [text_edit, mode]
+			const combined = resolveEditPlusText(
+				node.widgets_values?.[1], node.widgets_values?.[0],
+				resolveInput(node, "text1"), resolveInput(node, "text2"),
 			);
-			if (textInput?.link != null) {
-				const originId = linkOrigin.get(textInput.link);
-				const originSlot = linkSlot.get(textInput.link) ?? 0;
-				const srcNode = originId != null ? nodeMap.get(originId) : null;
-				if (srcNode) {
-					const srcType = srcNode.type ?? "";
-					if (srcType.includes("PromptStyler") || srcType === "WFS_PromptText") {
-						const v = srcNode.widgets_values?.[originSlot];
-						if (v && typeof v === "string") textMap.set(node.id, v);
-					}
-				}
-			}
+			if (combined) textMap.set(node.id, combined);
+			continue;
 		}
+
+		if (!isTextEncoderNode(type)) continue;
+
+		// テキストウィジェットを入力に変換した場合、widgets_values[0] には最後に入力した
+		// 古い値が残る（実行時には使われない）ため、リンク先のテキストを優先する
+		const textInputName = Array.isArray(node.inputs)
+			? node.inputs.find((i) => ["text", "text_g", "prompt"].includes(i.name) && i.link != null)?.name
+			: null;
+		const linkedText = textInputName ? resolveInput(node, textInputName) : null;
+		const text = linkedText || node.widgets_values?.[0];
+		if (text && typeof text === "string") textMap.set(node.id, text);
 	}
 
 	const positives = new Set();
@@ -614,44 +745,206 @@ function extractPromptsLiteGraph(workflow) {
 
 		foundSampler = true;
 
-		for (const input of node.inputs) {
+		// SamplerCustomAdvanced: guider 入力の先のガイダーノードの入力を走査する
+		let inputsToScan = node.inputs;
+		let viaBasicGuider = false;
+		const guiderInput = node.inputs.find((i) => i.name === "guider");
+		if (guiderInput?.link != null) {
+			const guiderId = linkOrigin.get(guiderInput.link);
+			const guiderNode = guiderId != null ? nodeMap.get(guiderId) : null;
+			if (Array.isArray(guiderNode?.inputs)) inputsToScan = guiderNode.inputs;
+			viaBasicGuider = guiderNode?.type === "BasicGuider";
+		}
+
+		for (const input of inputsToScan) {
 			if (!input || input.link == null) continue;
 
 			const originId = linkOrigin.get(input.link);
 			if (originId == null) continue;
 
-			const text = textMap.get(originId);
-			if (!text) continue;
-
 			const name = input.name ?? "";
-			if (name === "positive" || name.startsWith("positive")) {
-				positives.add(text);
-			} else if (name === "negative" || name.startsWith("negative")) {
-				negatives.add(text);
+			const isPos = name === "positive" || name === "cond1" || name.startsWith("positive") ||
+				(viaBasicGuider && name === "conditioning");
+			const isNeg = name === "negative" || name.startsWith("negative");
+			if (!isPos && !isNeg) continue;
+
+			// TextEncodeMageFlowEdit / TextEncodeBooguEdit: widgets_values = [prompt, negative_prompt, ...]
+			const srcNode = nodeMap.get(originId);
+			if (srcNode?.type === "TextEncodeMageFlowEdit" || srcNode?.type === "TextEncodeBooguEdit") {
+				const text = srcNode.widgets_values?.[isPos ? 0 : 1];
+				if (text && typeof text === "string") (isPos ? positives : negatives).add(text);
+				continue;
 			}
+
+			// InstructPixToPixConditioning: もう 1 段リンクを辿る
+			let resolvedOriginId = originId;
+			if (srcNode?.type === "InstructPixToPixConditioning" && Array.isArray(srcNode.inputs)) {
+				const inner = srcNode.inputs.find((i) => i.name === (isPos ? "positive" : "negative"));
+				const innerId = inner?.link != null ? linkOrigin.get(inner.link) : null;
+				if (innerId != null) resolvedOriginId = innerId;
+			}
+
+			const text = textMap.get(resolvedOriginId);
+			if (!text) continue;
+			(isPos ? positives : negatives).add(text);
 		}
 	}
 
-	// フォールバック: サンプラーが見つからないか両方空の場合
-	// → サブグラフ内の CLIPTextEncode テキストも探す
-	if (!foundSampler || (positives.size === 0 && negatives.size === 0)) {
-		const all = [...textMap.values()];
-		if (all.length > 0) return { positives: all, negatives: all };
+	if (!foundSampler) return null;
 
-		// サブグラフ内のテキストエンコーダーを直接参照
-		const sgTexts = [];
-		for (const sg of workflow.definitions?.subgraphs ?? []) {
-			if (!Array.isArray(sg.nodes)) continue;
-			for (const n of sg.nodes) {
-				if (!isTextEncoderNode(n.type ?? "")) continue;
-				const text = n.widgets_values?.[0];
-				if (text && typeof text === "string") sgTexts.push(text);
-			}
-		}
-		if (sgTexts.length > 0) return { positives: sgTexts, negatives: sgTexts };
+	// positive / negative が直結していない場合 → 判別不能テキストとして返す
+	if (positives.size === 0 && negatives.size === 0) {
+		const all = [...textMap.values()].filter((t) => t.trim());
+		return all.length > 0 ? { positives: [], negatives: [], texts: all } : null;
 	}
 
 	return { positives: [...positives], negatives: [...negatives] };
+}
+
+// ---- LiteGraph 形式（.json ワークフローファイル等） ----
+
+function extractPromptsLiteGraph(workflow) {
+	const { nodes, links } = workflow;
+	if (!Array.isArray(nodes)) return { positives: [], negatives: [] };
+
+	// 1. ImageMetadataPromptLoader: widgets_values[2]=positive, [3]=negative
+	const metaNodes = nodes.filter((n) => n.type === "ImageMetadataPromptLoader");
+	if (metaNodes.length > 0) {
+		const positives = new Set();
+		const negatives = new Set();
+		for (const n of metaNodes) {
+			const pos = n.widgets_values?.[2];
+			const neg = n.widgets_values?.[3];
+			if (pos && typeof pos === "string") positives.add(pos);
+			if (neg && typeof neg === "string") negatives.add(neg);
+		}
+		if (positives.size > 0 || negatives.size > 0) {
+			return { positives: [...positives], negatives: [...negatives] };
+		}
+	}
+
+	// 2. WFS_PromptText (Workflow Studio プロンプトプリセットノード)
+	// widgets_values[0]=positive, [1]=negative  title=プリセット名
+	const wfsPromptNodes = nodes.filter((n) => n.type === "WFS_PromptText");
+	if (wfsPromptNodes.length > 0) {
+		const positives = new Set();
+		const negatives = new Set();
+		for (const n of wfsPromptNodes) {
+			const pos = n.widgets_values?.[0];
+			const neg = n.widgets_values?.[1];
+			if (pos && typeof pos === "string") positives.add(pos);
+			if (neg && typeof neg === "string") negatives.add(neg);
+		}
+		if (positives.size > 0 || negatives.size > 0) {
+			return { positives: [...positives], negatives: [...negatives] };
+		}
+	}
+
+	// 3. トップレベルのテキストエンコーダー + サンプラー
+	const topResult = extractPromptsFromNodeSet(nodes, links ?? []);
+	if (topResult) return topResult;
+
+	// 4. PrimitiveStringMultiline（flux2-klein / ernie など）— サブグラフ内も探す
+	const primTexts = [];
+	for (const n of collectAllNodes(workflow)) {
+		if (n.type !== "PrimitiveStringMultiline") continue;
+		const t = Array.isArray(n.widgets_values) ? n.widgets_values[0] : n.widgets_values;
+		if (t && typeof t === "string" && t.trim()) primTexts.push(t.trim());
+	}
+	if (primTexts.length > 0) return { positives: [], negatives: [], texts: primTexts };
+
+	// 5. サブグラフ内のテキストエンコーダー + サンプラー（z-image / qwen / flux など）
+	for (const sg of workflow.definitions?.subgraphs ?? []) {
+		if (!Array.isArray(sg.nodes)) continue;
+		const sgResult = extractPromptsFromNodeSet(sg.nodes, sg.links ?? []);
+		if (sgResult) return sgResult;
+	}
+
+	// 6. PromptStyler フォールバック（偶数番目 = positive、奇数番目 = negative）
+	const stylerPos = new Set();
+	const stylerNeg = new Set();
+	for (const n of nodes) {
+		if (!isPromptStylerNode(n.type ?? "")) continue;
+		const vals = n.widgets_values ?? [];
+		for (let i = 0; i < vals.length; i++) {
+			if (typeof vals[i] !== "string" || !vals[i].trim()) continue;
+			(i % 2 === 0 ? stylerPos : stylerNeg).add(vals[i]);
+		}
+	}
+	if (stylerPos.size > 0 || stylerNeg.size > 0) {
+		return { positives: [...stylerPos], negatives: [...stylerNeg] };
+	}
+
+	// 7. テキストエンコーダーの全テキスト（最終フォールバック・サブグラフ含む・判別不能）
+	const all = [];
+	for (const n of collectAllNodes(workflow)) {
+		if (!isTextEncoderNode(n.type ?? "")) continue;
+		const t = n.widgets_values?.[0];
+		if (t && typeof t === "string" && t.trim()) all.push(t);
+	}
+	return { positives: [], negatives: [], texts: all };
+}
+
+// ---- MarkdownNote からモデル名を抽出 ----
+// **section** の下の "- [name](url)" を拾う（flux / qwen / z-image などのテンプレート向け補完用）
+
+const MARKDOWN_NOTE_SECTIONS = {
+	text_encoders: "textEncoders",
+	diffusion_models: "diffusionModels",
+	vae: "vaes",
+	checkpoints: "checkpoints",
+	loras: "loras",
+};
+
+function extractMarkdownNoteModels(workflow) {
+	if (!Array.isArray(workflow?.nodes)) return null;
+	const result = { checkpoints: [], vaes: [], diffusionModels: [], textEncoders: [], loras: [] };
+	for (const n of collectAllNodes(workflow)) {
+		if (n.type !== "MarkdownNote") continue;
+		const raw = n.widgets_values;
+		const text = Array.isArray(raw) ? raw[0] : (typeof raw === "string" ? raw : null);
+		if (!text) continue;
+
+		const sectionRe = /\*\*([^*\n]+)\*\*/g;
+		let sm;
+		while ((sm = sectionRe.exec(text)) !== null) {
+			const key = MARKDOWN_NOTE_SECTIONS[sm[1].trim().toLowerCase().replace(/\s+/g, "_")];
+			if (!key) continue;
+			const rest = text.slice(sm.index + sm[0].length);
+			const end = rest.search(/\n\*\*|\n##/);
+			const content = end >= 0 ? rest.slice(0, end) : rest;
+			const itemRe = /^- \[([^\]]+)\]/gm;
+			let im;
+			while ((im = itemRe.exec(content)) !== null) result[key].push(im[1].trim());
+		}
+	}
+	for (const key of Object.keys(result)) result[key] = collectUnique(result[key]);
+	return Object.values(result).some((a) => a.length) ? result : null;
+}
+
+// ---- ComfyUI ワークフローから全メタデータを抽出 ----
+
+function extractFromWorkflow(workflow) {
+	const meta = {
+		source: "comfyui",
+		checkpoints: extractCheckpoints(workflow),
+		vaes: extractVAEs(workflow),
+		diffusionModels: extractDiffusionModels(workflow),
+		textEncoders: extractTextEncoders(workflow),
+		loras: extractLoRAs(workflow),
+		...extractPrompts(workflow),
+	};
+	// ローダーで見つからなかった種類だけ MarkdownNote の記載で補完する
+	const md = extractMarkdownNoteModels(workflow);
+	if (md) {
+		for (const key of ["checkpoints", "vaes", "diffusionModels", "textEncoders"]) {
+			if (!meta[key].length) meta[key] = md[key];
+		}
+		if (!meta.loras.length) {
+			meta.loras = md.loras.map((name) => ({ name, strength_model: 1.0, strength_clip: 1.0 }));
+		}
+	}
+	return meta;
 }
 
 // ---- すべての PNG テキストチャンク読み取り ----
@@ -771,15 +1064,7 @@ export async function extractAllMetadata(file) {
 		let workflow;
 		try { workflow = JSON.parse(sanitizeJSON(await file.text())); } catch { return null; }
 		if (!workflow) return null;
-		return {
-			source: "comfyui",
-			checkpoints: extractCheckpoints(workflow),
-			vaes: extractVAEs(workflow),
-			diffusionModels: extractDiffusionModels(workflow),
-			textEncoders: extractTextEncoders(workflow),
-			loras: extractLoRAs(workflow),
-			...extractPrompts(workflow),
-		};
+		return extractFromWorkflow(workflow);
 	}
 
 	if (isWebP) {
@@ -788,15 +1073,7 @@ export async function extractAllMetadata(file) {
 		const result = extractWorkflowFromEXIF(exifData);
 		if (!result) return null;
 		const workflow = result.data;
-		return {
-			source: "comfyui",
-			checkpoints: extractCheckpoints(workflow),
-			vaes: extractVAEs(workflow),
-			diffusionModels: extractDiffusionModels(workflow),
-			textEncoders: extractTextEncoders(workflow),
-			loras: extractLoRAs(workflow),
-			...extractPrompts(workflow),
-		};
+		return extractFromWorkflow(workflow);
 	}
 
 	// PNG: 全テキストチャンクを読む
@@ -807,15 +1084,7 @@ export async function extractAllMetadata(file) {
 	if (chunks.prompt) {
 		let workflow;
 		try { workflow = JSON.parse(sanitizeJSON(chunks.prompt)); } catch { return null; }
-		return {
-			source: "comfyui",
-			checkpoints: extractCheckpoints(workflow),
-			vaes: extractVAEs(workflow),
-			diffusionModels: extractDiffusionModels(workflow),
-			textEncoders: extractTextEncoders(workflow),
-			loras: extractLoRAs(workflow),
-			...extractPrompts(workflow),
-		};
+		return extractFromWorkflow(workflow);
 	}
 
 	// --- ComfyUI-Custom-Scripts Workflow Image (workflow チャンク: LiteGraph 形式) ---
@@ -823,15 +1092,7 @@ export async function extractAllMetadata(file) {
 	if (chunks.workflow) {
 		let workflow;
 		try { workflow = JSON.parse(sanitizeJSON(chunks.workflow)); } catch { return null; }
-		return {
-			source: "comfyui",
-			checkpoints: extractCheckpoints(workflow),
-			vaes: extractVAEs(workflow),
-			diffusionModels: extractDiffusionModels(workflow),
-			textEncoders: extractTextEncoders(workflow),
-			loras: extractLoRAs(workflow),
-			...extractPrompts(workflow),
-		};
+		return extractFromWorkflow(workflow);
 	}
 
 	// --- Fooocus ---
