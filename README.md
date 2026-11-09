@@ -205,6 +205,16 @@ This tight integration means you can go from a reference image to a fully config
 |---|---|
 | SDXLPromptStyler / SDXLPromptStylerAll | Prompts are automatically extracted |
 | Lora Loader (LoraManager) | LoRAs are auto-detected and assigned (entries with `active: false` are skipped) |
+| Load LoRA (Model) / Load LoRA (Text Encoder) (ComfyUI native LoRA stack) | LoRAs are auto-detected. A LoRA on both nodes becomes one entry with its model and clip strengths (rows with `enabled: false` are skipped) |
+| Impact Wildcard Encode / Processor | The expanded text (populated_text) is extracted as the prompt |
+
+### Newer Model Templates
+
+Prompts are split into positive / negative for these ComfyUI templates, including wiring through the prompt-enhancer switch, `PreviewAny` and `StringConcatenate`, and nodes inside subgraphs.
+
+- Fibo 2.0 (`TextEncodeFibo2`), P-H3 Image (`PH3ImageConditioning`), MOSS-Image
+- MiniMax H3 / FastH3 OmniRef / Pika-H3-Flex (`MiniMaxH3ImageToVideo`, `MiniMaxH3ReferenceToVideo`)
+- Gemini / Nano Banana (`GeminiImageNode`, `GeminiNanoBanana2`, ...) and API video nodes such as Kling, Wan and Vidu (the node's own prompt is read as positive)
 
 ---
 

@@ -335,6 +335,22 @@ export function extractLoRAs(workflow) {
 	if (!workflow || typeof workflow !== "object") return [];
 	const results = [];
 	const seen = new Set();
+	const stackNames = new Set();
+
+	// ComfyUI ネイティブの LoRA スタック (LoadLoraModel / LoadLoraTextEncoder)。
+	// Model ノードはモデル強度、Text Encoder ノードはクリップ強度を持つので、
+	// 同じ LoRA が両方にあれば 1 件にまとめる
+	function addStack(isModel, name, strength, enabled) {
+		if (!name || typeof name !== "string" || name === "None" || enabled === false) return;
+		const s = parseFloat(strength);
+		const hit = stackNames.has(name) && results.find((r) => r.name === name);
+		if (hit) {
+			hit[isModel ? "strength_model" : "strength_clip"] = isNaN(s) ? 1.0 : s;
+		} else if (!seen.has(name)) {
+			add(name, isModel ? strength : 1.0, isModel ? 1.0 : strength);
+			stackNames.add(name);
+		}
+	}
 
 	function add(name, sm, sc) {
 		if (!name || typeof name !== "string" || name === "None") return;
@@ -366,6 +382,24 @@ export function extractLoRAs(workflow) {
 						node.widgets_values?.[i * 3 + 2],
 					);
 				}
+			} else if (type === "LoadLoraModel" || type === "LoadLoraTextEncoder") {
+				// DynamicGroup の行は [lora_name, strength, enabled] の並びで widgets_values に入る想定。
+				// 行数などの付加値が混ざっても拾えるよう「文字列 + 数値」の並びを探す
+				const isModel = type === "LoadLoraModel";
+				const wv = node.widgets_values;
+				if (Array.isArray(wv)) {
+					for (let i = 0; i + 1 < wv.length; i++) {
+						if (typeof wv[i] !== "string" || typeof wv[i + 1] !== "number") continue;
+						const enabled = typeof wv[i + 2] === "boolean" ? wv[i + 2] : true;
+						addStack(isModel, wv[i], wv[i + 1], enabled);
+						i += typeof wv[i + 2] === "boolean" ? 2 : 1;
+					}
+				} else if (wv && typeof wv === "object") {
+					for (const [k, name] of Object.entries(wv)) {
+						const m = /^loras\.(\d+)\.lora_name$/.exec(k);
+						if (m) addStack(isModel, name, wv[`loras.${m[1]}.strength`], wv[`loras.${m[1]}.enabled`]);
+					}
+				}
 			} else if (type === "Lora Loader (LoraManager)") {
 				// widgets_values layout varies by version:
 				//   old: [text_str, [loras...]]
@@ -395,6 +429,14 @@ export function extractLoRAs(workflow) {
 						node.inputs?.[`strength_model_${i}`],
 						node.inputs?.[`strength_clip_${i}`],
 					);
+				}
+			} else if (ct === "LoadLoraModel" || ct === "LoadLoraTextEncoder") {
+				// DynamicGroup の行は API 形式ではフラットなキー "loras.<row>.lora_name|strength|enabled"
+				const inputs = node.inputs ?? {};
+				for (const [k, name] of Object.entries(inputs)) {
+					const m = /^loras\.(\d+)\.lora_name$/.exec(k);
+					if (!m) continue;
+					addStack(ct === "LoadLoraModel", name, inputs[`loras.${m[1]}.strength`], inputs[`loras.${m[1]}.enabled`]);
 				}
 			} else if (ct === "Lora Loader (LoraManager)") {
 				// inputs.loras.__value__ = [{name, strength, active, clipStrength}, ...]（配列そのものの場合もある）
@@ -433,6 +475,35 @@ function isPromptStylerNode(classType) {
 	return classType.includes("PromptStyler");
 }
 
+// 自ノードの prompt 入力にテキストを持つ生成ノード（テキストエンコーダーを経由しない）
+// 動画: MiniMaxH3ImageToVideo / MiniMaxH3ReferenceToVideo 等、画像: GeminiImageNode / GeminiNanoBanana2(V2) 等
+function isDirectPromptNode(classType) {
+	return /ImageToVideo|TextToVideo|ReferenceToVideo|^Gemini(Image|NanoBanana)/i.test(classType ?? "");
+}
+
+// positive / negative 出力を 1 ノードで持つエンコーダー（prompt / negative_prompt 入力）
+// widgets_values の並びも [prompt, negative_prompt, ...]（PH3ImageConditioning は [prompt, width, height]）
+const PROMPT_PAIR_ENCODERS = new Set([
+	"TextEncodeMageFlowEdit", "TextEncodeBooguEdit", "TextEncodeFibo2", "PH3ImageConditioning",
+]);
+const NO_NEGATIVE_ENCODERS = new Set(["PH3ImageConditioning"]);
+
+// LiteGraph 形式の直接プロンプトノードからウィジェットのプロンプトを取り出す。
+// widgets_values には名前が無く、API ノードは [モデル名, プロンプト, ...] など並びがまちまちなので、
+// 先頭がプロンプトと分かっている Gemini / MiniMaxH3 系は [0]、それ以外は 25 文字以上で最長の文字列を採る
+function directPromptWidgetText(node) {
+	const wv = node.widgets_values;
+	if (!Array.isArray(wv)) return null;
+	if (/^(Gemini|MiniMaxH3)/.test(node.type ?? "")) {
+		return typeof wv[0] === "string" && wv[0] ? wv[0] : null;
+	}
+	let best = null;
+	for (const v of wv) {
+		if (typeof v === "string" && v.length >= 25 && (!best || v.length > best.length)) best = v;
+	}
+	return best;
+}
+
 // LiveChatStream (ComfyUI-LiveChatStream) の出力スロット順に対応する入力名
 // (positive→prompt_text, negative→negative_text, response→response_text, ...)
 const LIVE_CHAT_STREAM_OUTPUT_KEYS = ["prompt_text", "negative_text", "response_text", "chat_p_text", "chat_n_text", "thinking_text"];
@@ -451,6 +522,17 @@ function resolveEditPlusText(mode, textEdit, text1, text2) {
 		case "back": return t1 ? `${t1}, ${insert}` : insert;
 		default: return t1 || edit;
 	}
+}
+
+// LLM でテキストを生成するノード（出力は静的に解決できない）
+function isLLMTextNode(classType) {
+	return /^TextGenerate|PromptBuilder|LLM|Ollama|Caption/i.test(classType ?? "");
+}
+
+// StringConcatenate の結合結果（ComfyUI の実装と同じく a + delimiter + b）。両方空なら null
+function joinConcatenated(a, b, delimiter) {
+	if (!a && !b) return null;
+	return a + (typeof delimiter === "string" ? delimiter : "") + b;
 }
 
 // ---- API 形式: リンク参照 [srcNodeId, slot] からテキストを解決 ----
@@ -485,7 +567,17 @@ function resolveLinkedText(workflow, srcId, slot, depth = 0) {
 		}
 		return null;
 	}
-	// 汎用: "value" = PrimitiveString(Multiline)、"source" = PreviewAny、"string_a" = StringConcatenate
+	// StringConcatenate: string_a + delimiter + string_b
+	if (ct === "StringConcatenate") {
+		const part = (key) => {
+			const v = src.inputs?.[key];
+			if (typeof v === "string") return v;
+			if (Array.isArray(v)) return resolveLinkedText(workflow, v[0], v[1] ?? 0, depth + 1) ?? "";
+			return "";
+		};
+		return joinConcatenated(part("string_a"), part("string_b"), src.inputs?.delimiter);
+	}
+	// 汎用: "value" = PrimitiveString(Multiline)、"source" = PreviewAny
 	const keys = slot === 0
 		? ["text_positive", "text", "text_g", "prompt", "value", "source", "string_a"]
 		: ["text_negative", "text_l", "source", "string_a"];
@@ -521,6 +613,7 @@ function extractPromptsAPI(workflow) {
 
 	// テキストエンコーダーノードのマップ: nodeId(string) -> text
 	const textMap = new Map();
+	const directPromptIds = new Set();
 	for (const [id, node] of Object.entries(workflow)) {
 		if (!node || typeof node !== "object") continue;
 		const ct = node.class_type ?? "";
@@ -539,10 +632,15 @@ function extractPromptsAPI(workflow) {
 			continue;
 		}
 
-		// MiniMaxH3ImageToVideo 等の動画生成ノード: 自ノードの prompt 入力に直接テキストを持つ
-		if (typeof node.inputs?.prompt === "string" && /ImageToVideo|TextToVideo/i.test(ct)) {
-			textMap.set(id, node.inputs.prompt);
-			continue;
+		// MiniMaxH3ImageToVideo 等の動画生成オールインワンノード / Gemini 系画像生成ノード (Nano Banana 等):
+		// 自ノードの prompt 入力にテキストを持つ。FastH3 OmniRef (MiniMaxH3ReferenceToVideo) のように
+		// 別ノードから配線される場合はリンク先を解決する
+		if (isDirectPromptNode(ct)) {
+			const pv = node.inputs?.prompt;
+			const text = typeof pv === "string" ? pv
+				: Array.isArray(pv) ? resolveLinkedText(workflow, pv[0], pv[1] ?? 0) : null;
+			if (text) { textMap.set(id, text); directPromptIds.add(id); }
+			if (pv !== undefined) continue;
 		}
 
 		if (!isTextEncoderNode(ct)) continue;
@@ -592,10 +690,13 @@ function extractPromptsAPI(workflow) {
 			const isNeg = key === "negative" || key.startsWith("negative");
 			if (!isPos && !isNeg) continue;
 
-			// TextEncodeMageFlowEdit / TextEncodeBooguEdit: 1 ノードに prompt と negative_prompt の両方を持つ
+			// TextEncodeMageFlowEdit / TextEncodeBooguEdit / TextEncodeFibo2 / PH3ImageConditioning:
+			// 1 ノードに prompt と negative_prompt を持つ（PH3 は negative なし）。
+			// Fibo 2.0 / P-H3 の prompt は PreviewAny → プロンプト強化スイッチ経由でリンクされる
 			const srcNode = workflow[String(val[0])];
-			if (srcNode?.class_type === "TextEncodeMageFlowEdit" || srcNode?.class_type === "TextEncodeBooguEdit") {
-				const text = isPos ? srcNode.inputs?.prompt : srcNode.inputs?.negative_prompt;
+			if (PROMPT_PAIR_ENCODERS.has(srcNode?.class_type)) {
+				const raw = isPos ? srcNode.inputs?.prompt : srcNode.inputs?.negative_prompt;
+				const text = Array.isArray(raw) ? resolveLinkedText(workflow, raw[0], raw[1] ?? 0) : raw;
 				if (text && typeof text === "string") (isPos ? positives : negatives).add(text);
 				continue;
 			}
@@ -613,6 +714,11 @@ function extractPromptsAPI(workflow) {
 		}
 	}
 
+	// サンプラーを持たない Gemini 系 (Nano Banana 等) のワークフロー: 自ノードの prompt は positive
+	if (!foundSampler && directPromptIds.size > 0) {
+		return { positives: collectUnique([...directPromptIds].map((id) => textMap.get(id))), negatives: [] };
+	}
+
 	// フォールバック: サンプラーが見つからないか両方空の場合 → 判別不能テキストとして返す
 	if (!foundSampler || (positives.size === 0 && negatives.size === 0)) {
 		const all = [...textMap.values()].filter((t) => t && t.trim());
@@ -622,64 +728,12 @@ function extractPromptsAPI(workflow) {
 	return { positives: [...positives], negatives: [...negatives] };
 }
 
-// ---- LiteGraph 形式: リンクを辿ってテキストを解決（中継ノードにも対応） ----
+// ---- LiteGraph 形式: リンクマップ ----
+// links 配列: [id, origin_id, origin_slot, target_id, target_slot, type]（サブグラフ内はオブジェクト形式）
 
-function resolveLinkedTextInNodeSet(nodeMap, linkOrigin, linkSlot, srcId, slot, depth = 0) {
-	if (depth > 6) return null;
-	const srcNode = nodeMap.get(srcId);
-	if (!srcNode) return null;
-	const srcType = srcNode.type ?? "";
+const SUBGRAPH_INPUT_NODE_ID = -10;
 
-	if (isPromptStylerNode(srcType)) {
-		const v = srcNode.widgets_values?.[slot];
-		return (v && typeof v === "string") ? v : null;
-	}
-
-	// ComfySwitchNode: on_false / on_true の両方を試す
-	if (srcType === "ComfySwitchNode" && Array.isArray(srcNode.inputs)) {
-		for (const name of ["on_false", "on_true"]) {
-			const inp = srcNode.inputs.find((i) => i.name === name);
-			if (inp?.link == null) continue;
-			const originId = linkOrigin.get(inp.link);
-			if (originId == null) continue;
-			const text = resolveLinkedTextInNodeSet(
-				nodeMap, linkOrigin, linkSlot, originId, linkSlot.get(inp.link) ?? 0, depth + 1,
-			);
-			if (text) return text;
-		}
-		return null;
-	}
-
-	// WFS_PromptText / PrimitiveStringMultiline 等、ウィジェットに文字列を持つノード
-	const v = srcNode.widgets_values?.[slot] ?? srcNode.widgets_values?.[0];
-	if (v && typeof v === "string") return v;
-
-	// さらにリンクされている場合（StringReplace / PreviewAny / StringConcatenate 等の中継ノード）
-	if (Array.isArray(srcNode.inputs)) {
-		const nextInput = srcNode.inputs.find((i) =>
-			["text", "value", "prompt", "string", "source", "string_a"].includes(i.name)
-		);
-		if (nextInput?.link != null) {
-			const originId = linkOrigin.get(nextInput.link);
-			if (originId != null) {
-				return resolveLinkedTextInNodeSet(
-					nodeMap, linkOrigin, linkSlot, originId, linkSlot.get(nextInput.link) ?? 0, depth + 1,
-				);
-			}
-		}
-	}
-	return null;
-}
-
-// ---- LiteGraph 形式: テキストエンコーダー + サンプラーでプロンプト抽出（トップレベル・サブグラフ共用） ----
-// サンプラーが見つかった場合のみ非 null を返す
-
-function extractPromptsFromNodeSet(nodes, links) {
-	const nodeMap = new Map();
-	for (const n of nodes) nodeMap.set(n.id, n);
-
-	// リンクマップ: linkId -> originNodeId / originSlot
-	// links 配列: [id, origin_id, origin_slot, dest_id, dest_slot, type]
+function buildLinkMaps(links) {
 	const linkOrigin = new Map();
 	const linkSlot = new Map();
 	if (Array.isArray(links)) {
@@ -698,18 +752,135 @@ function extractPromptsFromNodeSet(nodes, links) {
 			}
 		}
 	}
+	return { linkOrigin, linkSlot };
+}
+
+// ノードセットの解決コンテキスト。external(slot) はサブグラフ入力（ノード ID -10）の
+// slot 番目の値を外側のインスタンスノードから解決する（トップレベルでは null）
+function makeNodeSetContext(nodes, links, external = null) {
+	const nodeMap = new Map();
+	for (const n of nodes) nodeMap.set(n.id, n);
+	return { nodeMap, ...buildLinkMaps(links), external };
+}
+
+// 入力 inp のリンク先テキストを解決する
+function resolveLinkInContext(ctx, inp, depth = 0) {
+	if (inp?.link == null) return null;
+	const originId = ctx.linkOrigin.get(inp.link);
+	if (originId == null) return null;
+	return resolveLinkedTextInNodeSet(ctx, originId, ctx.linkSlot.get(inp.link) ?? 0, depth);
+}
+
+// ---- LiteGraph 形式: リンクを辿ってテキストを解決（中継ノード・サブグラフ入力にも対応） ----
+
+function resolveLinkedTextInNodeSet(ctx, srcId, slot, depth = 0) {
+	if (depth > 8) return null;
+	if (srcId === SUBGRAPH_INPUT_NODE_ID) return ctx.external ? ctx.external(slot, depth + 1) : null;
+	const srcNode = ctx.nodeMap.get(srcId);
+	if (!srcNode) return null;
+	const srcType = srcNode.type ?? "";
+
+	if (isPromptStylerNode(srcType)) {
+		const v = srcNode.widgets_values?.[slot];
+		return (v && typeof v === "string") ? v : null;
+	}
+
+	// ComfySwitchNode: on_false / on_true の両方を試す
+	if (srcType === "ComfySwitchNode" && Array.isArray(srcNode.inputs)) {
+		for (const name of ["on_false", "on_true"]) {
+			const text = resolveLinkInContext(ctx, srcNode.inputs.find((i) => i.name === name), depth + 1);
+			if (text) return text;
+		}
+		return null;
+	}
+
+	// StringConcatenate: widgets_values = [string_a, string_b, delimiter]。リンクされた側はリンク先を使う
+	if (srcType === "StringConcatenate") {
+		const wv = Array.isArray(srcNode.widgets_values) ? srcNode.widgets_values : [];
+		const part = (name, idx) => {
+			const inp = Array.isArray(srcNode.inputs) ? srcNode.inputs.find((i) => i.name === name) : null;
+			const linked = resolveLinkInContext(ctx, inp, depth + 1);
+			if (linked) return linked;
+			return typeof wv[idx] === "string" ? wv[idx] : "";
+		};
+		return joinConcatenated(part("string_a", 0), part("string_b", 1), wv[2]);
+	}
+
+	// LLM 系ノード（TextGenerate / KreaMossPromptBuilder 等）の出力は実行しないと分からない。
+	// ウィジェットにはモデル名などが入っているだけなので拾わない
+	if (isLLMTextNode(srcType)) return null;
+
+	// ImpactWildcardEncode / ImpactWildcardProcessor: widgets_values = [wildcard_text, populated_text, ...]
+	if (srcType.startsWith("ImpactWildcard")) {
+		const wv = srcNode.widgets_values ?? [];
+		const v = (typeof wv[1] === "string" && wv[1].trim()) ? wv[1] : wv[0];
+		return (typeof v === "string" && v) ? v : null;
+	}
+
+	// 中継ノード（StringReplace / PreviewAny / StringConcatenate 等）や、値を入力に変換した
+	// PrimitiveString(Multiline): ウィジェットには古い値が残るためリンク先を優先する
+	if (Array.isArray(srcNode.inputs)) {
+		const nextInput = srcNode.inputs.find((i) =>
+			["text", "value", "prompt", "string", "source", "string_a"].includes(i.name) && i.link != null
+		);
+		const text = resolveLinkInContext(ctx, nextInput, depth + 1);
+		if (text) return text;
+	}
+
+	// WFS_PromptText / PrimitiveStringMultiline 等、ウィジェットに文字列を持つノード
+	const v = srcNode.widgets_values?.[slot] ?? srcNode.widgets_values?.[0];
+	if (v && typeof v === "string") return v;
+	return null;
+}
+
+// ---- LiteGraph 形式: サブグラフ入力を外側のインスタンスノードから解決 ----
+// 外側でリンクされていればリンク先、ウィジェットなら proxyWidgets の並びで widgets_values を引く
+
+function isActiveNode(node) {
+	return node?.mode !== 2 && node?.mode !== 4; // 2 = ミュート, 4 = バイパス
+}
+
+function makeSubgraphExternal(sg, instance, outerCtx) {
+	if (!instance || !outerCtx) return null;
+	return (slot, depth) => {
+		const name = sg.inputs?.[slot]?.name;
+		if (!name) return null;
+		const outerInput = Array.isArray(instance.inputs) ? instance.inputs.find((i) => i.name === name) : null;
+		if (outerInput?.link != null) return resolveLinkInContext(outerCtx, outerInput, depth);
+		const proxies = instance.properties?.proxyWidgets;
+		if (!Array.isArray(proxies) || !Array.isArray(instance.widgets_values)) return null;
+		// サブグラフ入力 slot の接続先 (内部ノード ID, 入力名) に対応する proxyWidget を探す
+		for (const node of sg.nodes ?? []) {
+			for (const inp of node.inputs ?? []) {
+				if (inp.link == null) continue;
+				const lk = (sg.links ?? []).find((l) => (l.id ?? l[0]) === inp.link);
+				const origin = lk?.origin_id ?? lk?.[1];
+				const oslot = lk?.origin_slot ?? lk?.[2];
+				if (origin !== SUBGRAPH_INPUT_NODE_ID || oslot !== slot) continue;
+				const idx = proxies.findIndex((p) => Array.isArray(p) && String(p[0]) === String(node.id) && p[1] === inp.name);
+				const v = idx >= 0 ? instance.widgets_values[idx] : undefined;
+				if (typeof v === "string") return v;
+			}
+		}
+		return null;
+	};
+}
+
+// ---- LiteGraph 形式: テキストエンコーダー + サンプラーでプロンプト抽出（トップレベル・サブグラフ共用） ----
+// サンプラーが見つかった場合のみ非 null を返す
+
+function extractPromptsFromNodeSet(nodes, links, external = null) {
+	const ctx = makeNodeSetContext(nodes, links, external);
+	const { nodeMap, linkOrigin } = ctx;
 
 	const resolveInput = (node, name) => {
 		if (!Array.isArray(node.inputs)) return null;
-		const inp = node.inputs.find((i) => i.name === name);
-		if (inp?.link == null) return null;
-		const originId = linkOrigin.get(inp.link);
-		if (originId == null) return null;
-		return resolveLinkedTextInNodeSet(nodeMap, linkOrigin, linkSlot, originId, linkSlot.get(inp.link) ?? 0);
+		return resolveLinkInContext(ctx, node.inputs.find((i) => i.name === name && i.link != null));
 	};
 
 	// テキストエンコーダーノードのマップ: id -> text
 	const textMap = new Map();
+	const directPromptIds = new Set();
 	for (const node of nodes) {
 		const type = node.type ?? "";
 
@@ -720,6 +891,16 @@ function extractPromptsFromNodeSet(nodes, links) {
 				resolveInput(node, "text1"), resolveInput(node, "text2"),
 			);
 			if (combined) textMap.set(node.id, combined);
+			continue;
+		}
+
+		// 動画生成オールインワン / Gemini 系: prompt がリンクされていればリンク先、なければウィジェット値
+		if (isDirectPromptNode(type)) {
+			const promptInput = Array.isArray(node.inputs)
+				? node.inputs.find((i) => (i.name === "prompt" || i.name?.endsWith(".prompt")) && i.link != null)
+				: null;
+			const text = resolveLinkInContext(ctx, promptInput) || directPromptWidgetText(node);
+			if (text) { textMap.set(node.id, text); directPromptIds.add(node.id); }
 			continue;
 		}
 
@@ -768,11 +949,16 @@ function extractPromptsFromNodeSet(nodes, links) {
 			const isNeg = name === "negative" || name.startsWith("negative");
 			if (!isPos && !isNeg) continue;
 
-			// TextEncodeMageFlowEdit / TextEncodeBooguEdit: widgets_values = [prompt, negative_prompt, ...]
+			// TextEncodeMageFlowEdit / TextEncodeBooguEdit / TextEncodeFibo2 / PH3ImageConditioning:
+			// widgets_values = [prompt, negative_prompt, ...]。入力がリンクされている場合は
+			// widgets_values に古い値が残るためリンク先を優先する
 			const srcNode = nodeMap.get(originId);
-			if (srcNode?.type === "TextEncodeMageFlowEdit" || srcNode?.type === "TextEncodeBooguEdit") {
-				const text = srcNode.widgets_values?.[isPos ? 0 : 1];
-				if (text && typeof text === "string") (isPos ? positives : negatives).add(text);
+			if (PROMPT_PAIR_ENCODERS.has(srcNode?.type)) {
+				if (isNeg && NO_NEGATIVE_ENCODERS.has(srcNode.type)) continue;
+				const w = srcNode.widgets_values?.[isPos ? 0 : 1];
+				const text = resolveInput(srcNode, isPos ? "prompt" : "negative_prompt") ||
+					(typeof w === "string" ? w : null);
+				if (text) (isPos ? positives : negatives).add(text);
 				continue;
 			}
 
@@ -790,7 +976,13 @@ function extractPromptsFromNodeSet(nodes, links) {
 		}
 	}
 
-	if (!foundSampler) return null;
+	if (!foundSampler) {
+		// サンプラーを持たない Gemini 系 (Nano Banana 等): 自ノードの prompt は positive
+		if (directPromptIds.size > 0) {
+			return { positives: collectUnique([...directPromptIds].map((id) => textMap.get(id))), negatives: [] };
+		}
+		return null;
+	}
 
 	// positive / negative が直結していない場合 → 判別不能テキストとして返す
 	if (positives.size === 0 && negatives.size === 0) {
@@ -844,7 +1036,26 @@ function extractPromptsLiteGraph(workflow) {
 	const topResult = extractPromptsFromNodeSet(nodes, links ?? []);
 	if (topResult) return topResult;
 
-	// 4. PrimitiveStringMultiline（flux2-klein / ernie など）— サブグラフ内も探す
+	// 4. サブグラフ内のサンプラーから positive / negative を判別できた場合（MOSS-Image / P-H3 Image T2I など）
+	// 判別不能テキストしか得られない場合は 5. 以降に任せる
+	// サブグラフ入力は外側のインスタンスノードから解決する。インスタンスがすべてバイパス・ミュートの
+	// サブグラフは実行されないので除外する（ネストしたサブグラフ内のインスタンスは外側を解決しない）
+	const topCtx = makeNodeSetContext(nodes, links ?? []);
+	const allNodes = collectAllNodes(workflow);
+	const sgResults = [];
+	for (const sg of workflow.definitions?.subgraphs ?? []) {
+		if (!Array.isArray(sg.nodes)) continue;
+		const instances = allNodes.filter((n) => n.type === sg.id);
+		const active = instances.filter(isActiveNode);
+		if (instances.length > 0 && active.length === 0) continue;
+		const topInstance = active.find((n) => nodes.includes(n));
+		const r = extractPromptsFromNodeSet(sg.nodes, sg.links ?? [], makeSubgraphExternal(sg, topInstance, topCtx));
+		if (!r) continue;
+		if (!r.texts) return r;
+		sgResults.push(r);
+	}
+
+	// 5. PrimitiveStringMultiline（flux2-klein / ernie など）— サブグラフ内も探す
 	const primTexts = [];
 	for (const n of collectAllNodes(workflow)) {
 		if (n.type !== "PrimitiveStringMultiline") continue;
@@ -853,14 +1064,10 @@ function extractPromptsLiteGraph(workflow) {
 	}
 	if (primTexts.length > 0) return { positives: [], negatives: [], texts: primTexts };
 
-	// 5. サブグラフ内のテキストエンコーダー + サンプラー（z-image / qwen / flux など）
-	for (const sg of workflow.definitions?.subgraphs ?? []) {
-		if (!Array.isArray(sg.nodes)) continue;
-		const sgResult = extractPromptsFromNodeSet(sg.nodes, sg.links ?? []);
-		if (sgResult) return sgResult;
-	}
+	// 6. サブグラフ内のテキストエンコーダー（判別不能テキスト）
+	if (sgResults.length > 0) return sgResults[0];
 
-	// 6. PromptStyler フォールバック（偶数番目 = positive、奇数番目 = negative）
+	// 7. PromptStyler フォールバック（偶数番目 = positive、奇数番目 = negative）
 	const stylerPos = new Set();
 	const stylerNeg = new Set();
 	for (const n of nodes) {
@@ -875,7 +1082,7 @@ function extractPromptsLiteGraph(workflow) {
 		return { positives: [...stylerPos], negatives: [...stylerNeg] };
 	}
 
-	// 7. テキストエンコーダーの全テキスト（最終フォールバック・サブグラフ含む・判別不能）
+	// 8. テキストエンコーダーの全テキスト（最終フォールバック・サブグラフ含む・判別不能）
 	const all = [];
 	for (const n of collectAllNodes(workflow)) {
 		if (!isTextEncoderNode(n.type ?? "")) continue;

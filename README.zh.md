@@ -205,6 +205,16 @@ Workflow Studio 各标签页紧密协作，带来极高的工作效率：
 |---|---|
 | SDXLPromptStyler / SDXLPromptStylerAll | 自动提取提示词 |
 | Lora Loader (LoraManager) | 自动检测并分配 LoRA（跳过 `active: false` 的无效条目）|
+| Load LoRA (Model) / Load LoRA (Text Encoder)（ComfyUI 原生 LoRA 堆栈）| 自动检测 LoRA。两个节点中相同的 LoRA 合并为一条，包含模型强度和 CLIP 强度（跳过 `enabled: false` 的行）|
+| Impact Wildcard Encode / Processor | 提取展开后的文本（populated_text）作为提示词 |
+
+### 支持的新模型模板
+
+对于以下 ComfyUI 官方模板，可将提示词区分为 positive / negative 提取（支持经由提示词增强开关、`PreviewAny`、`StringConcatenate` 的连线，以及子图内的节点）。
+
+- Fibo 2.0（`TextEncodeFibo2`）、P-H3 Image（`PH3ImageConditioning`）、MOSS-Image
+- MiniMax H3 / FastH3 OmniRef / Pika-H3-Flex（`MiniMaxH3ImageToVideo`、`MiniMaxH3ReferenceToVideo`）
+- Gemini / Nano Banana（`GeminiImageNode`、`GeminiNanoBanana2` 等）以及 Kling、Wan、Vidu 等 API 视频节点（将节点自身的 prompt 作为 positive 提取）
 
 ---
 

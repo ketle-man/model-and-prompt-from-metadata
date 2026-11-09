@@ -205,6 +205,16 @@ Workflow Studio の各タブは密に連携し、高い作業効率を実現し�
 |---|---|
 | SDXLPromptStyler / SDXLPromptStylerAll | プロンプトを自動抽出 |
 | Lora Loader (LoraManager) | LoRA を自動検出・割り当て（`active: false` の無効エントリを除外）|
+| Load LoRA (Model) / Load LoRA (Text Encoder)（ComfyUI 標準の LoRA スタック）| LoRA を自動検出。両ノードにある同じ LoRA はモデル強度・クリップ強度をまとめて 1 件にする（`enabled: false` の行を除外）|
+| Impact Wildcard Encode / Processor | 展開済みテキスト（populated_text）をプロンプトとして抽出 |
+
+### 対応している新しいモデルのテンプレート
+
+ComfyUI 公式テンプレートの次のモデルで、プロンプトを positive / negative に分けて抽出します（プロンプト強化の切り替えスイッチ・`PreviewAny`・`StringConcatenate` を経由する配線、サブグラフ内のノードにも対応）。
+
+- Fibo 2.0（`TextEncodeFibo2`）・P-H3 Image（`PH3ImageConditioning`）・MOSS-Image
+- MiniMax H3 / FastH3 OmniRef / Pika-H3-Flex（`MiniMaxH3ImageToVideo`・`MiniMaxH3ReferenceToVideo`）
+- Gemini / Nano Banana（`GeminiImageNode`・`GeminiNanoBanana2` など）や Kling・Wan・Vidu などの API 動画ノード（ノード自身の prompt を positive として抽出）
 
 ---
 
