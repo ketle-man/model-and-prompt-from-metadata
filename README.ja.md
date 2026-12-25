@@ -16,6 +16,8 @@ ComfyUI 生成画像のほか、**Stable Diffusion WebUI / SD Forge neo / Fooocu
 
 UNet 系モデルを使ったワークフローには **[Workflow Studio](https://github.com/ketle-man/ComfyUI-Workflow-Studio)** が最適です。**Library → Information タブ**は Flux.2・Qwen-Image・Z-Image・WAN2.2・HiDream など幅広い UNet 系アーキテクチャに対応しており、検出したモデルやプロンプトを ComfyUI キャンバスへ直接ドラッグ配置できます。詳細は [Workflow Studio との連携](#workflow-studio-との連携) をご覧ください。
 
+> **表示方式:** Nodes 2.0（Modern Node Design）と従来の表示の両方に対応しています。
+>
 > **UI 言語:** ブラウザの言語設定に応じて自動的に日本語 / 英語 / 中国語に切り替わります。
 
 ---
@@ -216,6 +218,12 @@ ComfyUI 公式テンプレートの次のモデルで、プロンプトを posit
 - MiniMax H3 / FastH3 OmniRef / Pika-H3-Flex（`MiniMaxH3ImageToVideo`・`MiniMaxH3ReferenceToVideo`）
 - Gemini / Nano Banana（`GeminiImageNode`・`GeminiNanoBanana2` など）や Kling・Wan・Vidu などの API 動画ノード（ノード自身の prompt を positive として抽出）
 
+この一覧に無いノードも、入力の名前と値から判断して読み取ります（v1.5.0）。
+
+- **パートナー API のノード**（Seedance・GPT Image・Kling・Seedream など）: モデル名とプロンプト。このノードでは読み込めないため、モデルは名前だけを表示します
+- **その他のモデル**（ControlNet・CLIP Vision・アップスケーラー・検出用モデル・LLM など）: 「その他のモデル」に種類を添えて表示します
+- 生成中に LLM が書いた文章はファイルに残らないため、読み取れません
+
 ---
 
 ## インストール
@@ -232,6 +240,9 @@ ComfyUI/
             ├── metadata_prompt.js
             ├── metadata_lora.js
             ├── clip_text_encode_edit_plus.js
+            ├── litegraph_to_api.js
+            ├── dom_zone.js
+            ├── metadata_extra.js
             └── workflow_utils.js
 ```
 
@@ -247,6 +258,9 @@ model-and-prompt-from-metadata/
 ├── metadata_checkpoint_node.py        # Python ノード定義（4クラス）
 └── js/
     ├── i18n.js                        # 多言語対応（en / zh / ja 自動検出）
+    ├── dom_zone.js                    # 4 ノード共通の表示欄（Nodes 2.0 / 従来表示）
+    ├── litegraph_to_api.js            # ワークフロー JSON（LiteGraph）を名前付きの入力へ変換
+    ├── metadata_extra.js              # 登録の無いノードのモデル・プロンプトの補完
     ├── workflow_utils.js              # PNG 解析・メタデータ抽出ユーティリティ
     ├── metadata_checkpoint.js         # CheckpointLoader UI 拡張
     ├── metadata_prompt.js             # PromptLoader UI 拡張

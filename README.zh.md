@@ -16,6 +16,8 @@
 
 对于使用 UNet 系模型的工作流，推荐使用 **[Workflow Studio](https://github.com/ketle-man/ComfyUI-Workflow-Studio)**。其 **Library → Information 标签页**全面支持 Flux.2、Qwen-Image、Z-Image、WAN2.2、HiDream 等各类 UNet 架构，可将检测到的模型和提示词直接拖放到 ComfyUI 画布上。详见下方 [Workflow Studio 集成](#workflow-studio-集成)。
 
+> **显示方式：** 同时支持 Nodes 2.0（Modern Node Design）和传统画布显示。
+>
 > **界面语言：** 根据浏览器的语言设置自动切换为中文 / 英语 / 日语。
 
 ---
@@ -216,6 +218,12 @@ Workflow Studio 各标签页紧密协作，带来极高的工作效率：
 - MiniMax H3 / FastH3 OmniRef / Pika-H3-Flex（`MiniMaxH3ImageToVideo`、`MiniMaxH3ReferenceToVideo`）
 - Gemini / Nano Banana（`GeminiImageNode`、`GeminiNanoBanana2` 等）以及 Kling、Wan、Vidu 等 API 视频节点（将节点自身的 prompt 作为 positive 提取）
 
+不在此列表中的节点，也会根据输入的名称和值进行读取（v1.5.0）：
+
+- **合作伙伴 API 节点**（Seedance、GPT Image、Kling、Seedream 等）：模型名称和提示词。此节点无法加载这些模型，因此仅显示名称
+- **其他模型**（ControlNet、CLIP Vision、放大模型、检测模型、LLM 等）：在"其他模型"中连同类型一起显示
+- LLM 在生成过程中写出的文本不会保存在文件中，因此无法读取
+
 ---
 
 ## 安装
@@ -232,6 +240,9 @@ ComfyUI/
             ├── metadata_prompt.js
             ├── metadata_lora.js
             ├── clip_text_encode_edit_plus.js
+            ├── litegraph_to_api.js
+            ├── dom_zone.js
+            ├── metadata_extra.js
             └── workflow_utils.js
 ```
 
@@ -247,6 +258,9 @@ model-and-prompt-from-metadata/
 ├── metadata_checkpoint_node.py        # Python 节点定义（4 个类）
 └── js/
     ├── i18n.js                        # 多语言支持（en / zh / ja 自动检测）
+    ├── dom_zone.js                    # 四个节点共用的显示区域（Nodes 2.0 / 传统显示）
+    ├── litegraph_to_api.js            # 将工作流 JSON（LiteGraph）转换为带名称的输入
+    ├── metadata_extra.js              # 补充未登记节点的模型和提示词
     ├── workflow_utils.js              # PNG 解析 / 元数据提取工具
     ├── metadata_checkpoint.js         # CheckpointLoader UI 扩展
     ├── metadata_prompt.js             # PromptLoader UI 扩展

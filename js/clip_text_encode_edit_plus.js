@@ -1,10 +1,7 @@
 import { app } from "../../scripts/app.js";
+import { addDomZone, hideWidgets } from "./dom_zone.js";
 
 const EDIT_H = 110;
-const BTN_H  = 30;
-const LBL_H  = 18;
-const PAD    = 8;
-const MIN_W  = 300;
 
 app.registerExtension({
 	name: "Antigravity.CLIPTextEncodeEditPlus",
@@ -47,8 +44,7 @@ app.registerExtension({
 			const node = this;
 
 			// ---- コンテナ ----
-			const container = document.createElement("div");
-			container.style.cssText = "padding:4px 6px;box-sizing:border-box;width:100%;";
+			const { body: container, refresh: refreshNodeSize } = addDomZone(node, "clip_text_edit_zone", { minWidth: 300, initialHeight: 179 });
 
 			// ---- ボタン行: RAW / EDIT / front / back ----
 			const btnRow = document.createElement("div");
@@ -129,43 +125,20 @@ app.registerExtension({
 				editArea.placeholder   = isConnected ? "text2 connected — front/back will use text2" : "";
 			};
 
-			// ---- DOM ウィジェット登録 ----
-			const domW = node.addDOMWidget(
-				"clip_text_edit_zone", "clip_text_edit_zone", container,
-				{ getValue() { return ""; }, setValue() {} }
-			);
-
-			function refreshSize() {
-				const s = node.computeSize();
-				s[0] = Math.max(s[0], MIN_W);
-				node.setSize(s);
-				node.setDirtyCanvas(true, true);
-			}
-
-			domW.computeSize = function (width) {
-				const h = PAD + BTN_H + 5 + LBL_H + EDIT_H + PAD;
-				return [width, h];
-			};
-
 			// ---- 初期化（ウィジェット登録後） ----
 			setTimeout(() => {
-				for (const name of ["text_edit", "mode"]) {
-					const w = node.widgets?.find((w) => w.name === name);
-					if (!w) continue;
-					w.type = "hidden";
-					w.hidden = true;
-					w.computeSize = () => [0, -4];
-					if (w.element) w.element.style.display = "none";
-				}
+				hideWidgets(node, ["text_edit", "mode"]);
 
 				const ew = node.widgets?.find((w) => w.name === "text_edit");
 				if (ew?.value) editArea.value = ew.value;
 
 				const mw = node.widgets?.find((w) => w.name === "mode");
-				applyMode(mw?.value ?? "RAW");
+				// 旧版（v1.2.0 開発中）のモード名で保存されたワークフローを読み替える
+				const OLD_MODES = { "+bf": "front", "+af": "back" };
+				applyMode(OLD_MODES[mw?.value] ?? mw?.value ?? "RAW");
 
 				node._updateText2State();
-				refreshSize();
+				refreshNodeSize();
 			}, 30);
 
 			return ret;

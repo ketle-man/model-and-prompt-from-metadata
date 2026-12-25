@@ -1,3 +1,6 @@
+import { enrichMetadata, enrichPrompts } from "./metadata_extra.js";
+import { litegraphToApi } from "./litegraph_to_api.js";
+
 // ---- WebP EXIF 解析 ----
 
 async function readWebPEXIFChunk(file) {
@@ -460,15 +463,24 @@ export function extractLoRAs(workflow) {
 // 戻り値: { positives, negatives }。positive / negative を判別できない場合は
 // 同じテキスト一覧を両方に入れて返す（UI 側はこれを判別不能として扱う）。
 
-export function extractPrompts(workflow) {
+export function extractPrompts(workflow, api = toApi(workflow)) {
 	if (!workflow || typeof workflow !== "object") return { positives: [], negatives: [] };
-	const result = Array.isArray(workflow.nodes)
-		? extractPromptsLiteGraph(workflow)
-		: extractPromptsAPI(workflow);
-	if (result.texts) {
-		return { positives: result.texts, negatives: result.texts };
+	let found = enrichPrompts(extractPromptsAPI(api), api);
+	// 変換後の方が、サブグラフの外から渡した値を正しく反映できる。分類できなかったときは画面形式から直接読む
+	if (Array.isArray(workflow.nodes) && !found.positives.length) {
+		const lg = extractPromptsLiteGraph(workflow);
+		if (lg.positives.length || lg.negatives.length || !found.texts.length) found = enrichPrompts(lg, api);
 	}
-	return result;
+	const { positives, negatives, texts } = found;
+	if (!texts.length) return { positives, negatives };
+	// 1 件しか無ければポジティブとみなす（両方に入れると、ネガティブにも同じ文章が自動で選ばれてしまう）
+	if (!positives.length && !negatives.length && texts.length === 1) return { positives: texts, negatives: [] };
+	// 判別できないテキストは両方の一覧に出し、ユーザーに選んでもらう
+	return { positives: collectUnique([...positives, ...texts]), negatives: collectUnique([...negatives, ...texts]) };
+}
+
+function toApi(workflow) {
+	return Array.isArray(workflow?.nodes) ? litegraphToApi(workflow) : (workflow ?? {});
 }
 
 function isPromptStylerNode(classType) {
@@ -484,7 +496,7 @@ function isDirectPromptNode(classType) {
 // positive / negative 出力を 1 ノードで持つエンコーダー（prompt / negative_prompt 入力）
 // widgets_values の並びも [prompt, negative_prompt, ...]（PH3ImageConditioning は [prompt, width, height]）
 const PROMPT_PAIR_ENCODERS = new Set([
-	"TextEncodeMageFlowEdit", "TextEncodeBooguEdit", "TextEncodeFibo2", "PH3ImageConditioning",
+	"TextEncodeMageFlowEdit", "TextEncodeBooguEdit", "TextEncodeFibo2", "PH3ImageConditioning", "MiniMaxH3ImageConditioning",
 ]);
 const NO_NEGATIVE_ENCODERS = new Set(["PH3ImageConditioning"]);
 
@@ -526,7 +538,7 @@ function resolveEditPlusText(mode, textEdit, text1, text2) {
 
 // LLM でテキストを生成するノード（出力は静的に解決できない）
 function isLLMTextNode(classType) {
-	return /^TextGenerate|PromptBuilder|LLM|Ollama|Caption/i.test(classType ?? "");
+	return /^(TextGenerate|GeminiNode|Claude|OpenAIChat|ByteDanceSeedNode)|PromptBuilder|LLM|Ollama|Caption/i.test(classType ?? "");
 }
 
 // StringConcatenate の結合結果（ComfyUI の実装と同じく a + delimiter + b）。両方空なら null
@@ -576,6 +588,11 @@ function resolveLinkedText(workflow, srcId, slot, depth = 0) {
 			return "";
 		};
 		return joinConcatenated(part("string_a"), part("string_b"), src.inputs?.delimiter);
+	}
+	// ImpactWildcardEncode / ImpactWildcardProcessor: 実際に使われた展開後の文章を優先する
+	if (ct.startsWith("ImpactWildcard")) {
+		const v = [src.inputs?.populated_text, src.inputs?.wildcard_text].find((s) => typeof s === "string" && s.trim());
+		return v ?? null;
 	}
 	// 汎用: "value" = PrimitiveString(Multiline)、"source" = PreviewAny
 	const keys = slot === 0
@@ -694,7 +711,9 @@ function extractPromptsAPI(workflow) {
 			// 1 ノードに prompt と negative_prompt を持つ（PH3 は negative なし）。
 			// Fibo 2.0 / P-H3 の prompt は PreviewAny → プロンプト強化スイッチ経由でリンクされる
 			const srcNode = workflow[String(val[0])];
-			if (PROMPT_PAIR_ENCODERS.has(srcNode?.class_type)) {
+			// 登録の無いエンコーダーも、negative_prompt 入力があれば同じ形とみなす（TextEncodeQwenImage21 など）
+			if (PROMPT_PAIR_ENCODERS.has(srcNode?.class_type) ||
+				(/TextEncode/.test(srcNode?.class_type ?? "") && "negative_prompt" in (srcNode.inputs ?? {}))) {
 				const raw = isPos ? srcNode.inputs?.prompt : srcNode.inputs?.negative_prompt;
 				const text = Array.isArray(raw) ? resolveLinkedText(workflow, raw[0], raw[1] ?? 0) : raw;
 				if (text && typeof text === "string") (isPos ? positives : negatives).add(text);
@@ -1132,6 +1151,7 @@ function extractMarkdownNoteModels(workflow) {
 // ---- ComfyUI ワークフローから全メタデータを抽出 ----
 
 function extractFromWorkflow(workflow) {
+	const api = toApi(workflow);
 	const meta = {
 		source: "comfyui",
 		checkpoints: extractCheckpoints(workflow),
@@ -1139,8 +1159,10 @@ function extractFromWorkflow(workflow) {
 		diffusionModels: extractDiffusionModels(workflow),
 		textEncoders: extractTextEncoders(workflow),
 		loras: extractLoRAs(workflow),
-		...extractPrompts(workflow),
 	};
+	// 登録の無いノード（パートナー API、補助モデルなど）のモデルを補う
+	enrichMetadata(Object.assign(meta, { positives: [], negatives: [] }), api);
+	Object.assign(meta, extractPrompts(workflow, api));
 	// ローダーで見つからなかった種類だけ MarkdownNote の記載で補完する
 	const md = extractMarkdownNoteModels(workflow);
 	if (md) {
@@ -1260,7 +1282,7 @@ function parseFooocusMetadata(paramsText) {
 }
 
 // ---- 統合メタデータ抽出 ----
-// 戻り値: { source, checkpoints, vaes, diffusionModels, textEncoders, positives, negatives } | null
+// 戻り値: { source, checkpoints, vaes, diffusionModels, textEncoders, otherModels, loras, positives, negatives } | null
 
 export async function extractAllMetadata(file) {
 	const name = file.name.toLowerCase();
@@ -1312,6 +1334,7 @@ export async function extractAllMetadata(file) {
 			vaes: f.vae ? [f.vae] : [],
 			diffusionModels: [],
 			textEncoders: [],
+			otherModels: [],
 			loras: [],
 			positives: f.positives,
 			negatives: f.negatives,
@@ -1347,6 +1370,7 @@ export async function extractAllMetadata(file) {
 				vaes,
 				diffusionModels: [modelName],
 				textEncoders,
+				otherModels: [],
 				loras,
 				positives,
 				negatives,
@@ -1362,6 +1386,7 @@ export async function extractAllMetadata(file) {
 			vaes: vaeValue ? [vaeValue] : [],
 			diffusionModels: [],
 			textEncoders: [],
+			otherModels: [],
 			loras,
 			positives,
 			negatives,

@@ -1,4 +1,5 @@
 import { app } from "../../scripts/app.js";
+import { addDomZone, hideWidgets } from "./dom_zone.js";
 import { extractAllMetadata, findBestMatch, MAX_FILE_SIZE, isImageFile, uploadImageFile } from "./workflow_utils.js";
 import { t, VAE_NONE_VALUE } from "./i18n.js";
 
@@ -14,8 +15,7 @@ app.registerExtension({
 			const node = this;
 
 			// ---- コンテナ ----
-			const container = document.createElement("div");
-			container.style.cssText = "padding:4px 6px;box-sizing:border-box;width:100%;";
+			const { body: container, refresh: refreshNodeSize } = addDomZone(node, "metadata_drop_zone", { minWidth: 286, initialHeight: 84 });
 
 			// ---- ドロップゾーン ----
 			const zone = document.createElement("div");
@@ -99,10 +99,6 @@ app.registerExtension({
 				infoList.innerHTML = "";
 				infoSection.style.display = "none";
 				infoNote.style.display = "none";
-				ckptVisibleCount = 0;
-				vaeVisibleCount = 0;
-				infoVisibleCount = 0;
-				imgPreviewH = 0;
 				uploadSeq++;
 				setImageFileWidget("");
 				refreshNodeSize();
@@ -139,29 +135,12 @@ app.registerExtension({
 
 			// ---- _metadata_json / _image_file ウィジェットを非表示 ----
 			setTimeout(() => {
-				for (const name of ["_metadata_json", "_image_file"]) {
-					const mw = node.widgets?.find((w) => w.name === name);
-					if (!mw) continue;
-					mw.type = "hidden";
-					mw.hidden = true;
-					mw.computeSize = () => [0, -4];
-					if (mw.element) mw.element.style.display = "none";
-				}
+				hideWidgets(node, ["_metadata_json", "_image_file"]);
 				refreshNodeSize();
 			}, 20);
 
 			// ---- サイズ定数 ----
-			const ITEM_H = 26, DROP_H = 76, SECTION_H = 22, MAX_VISIBLE = 4;
-			const NOTE_H = 20, MAX_INFO = 4, MIN_W = 286;
-			let ckptVisibleCount = 0, vaeVisibleCount = 0, infoVisibleCount = 0;
-			let imgPreviewH = 0;
-
-			function refreshNodeSize() {
-				const s = node.computeSize();
-				s[0] = Math.max(s[0], MIN_W);
-				node.setSize(s);
-				node.setDirtyCanvas(true, true);
-			}
+			const ITEM_H = 26, MAX_VISIBLE = 4, MAX_INFO = 4;
 
 			// ---- METADATA 出力に接続された LoRA ノードへプッシュ ----
 			function pushMetadata(loras) {
@@ -250,22 +229,28 @@ app.registerExtension({
 				return item;
 			}
 
-			// ---- diffusion_models / text_encoders セクション描画 ----
+			// ---- diffusion_models / text_encoders / その他のモデル セクション描画 ----
 			let metaSource = "comfyui";
 
-			function renderInfoSection(diffModels, textEncoders) {
+			function renderInfoSection(diffModels, textEncoders, otherModels) {
 				infoList.innerHTML = "";
 				infoNote.style.display = "none";
-				if (diffModels.length === 0 && textEncoders.length === 0) {
+				const total = diffModels.length + textEncoders.length + otherModels.length;
+				if (total === 0) {
 					infoSection.style.display = "none";
 					return 0;
 				}
-				infoHeader.textContent = t("diff_detected");
-				infoNote.textContent = metaSource === "comfyui" ? t("diff_note") : t("diff_note_sd");
-				infoNote.style.display = "block";
+				// ControlNet などの補助モデルだけなら、このノードで読み込めるので警告は出さない
+				const unsupported = diffModels.length + textEncoders.length > 0;
+				infoHeader.textContent = t(unsupported ? "diff_detected" : "other_models");
+				infoHeader.style.color = unsupported ? "#f90" : "#888";
+				if (unsupported) {
+					infoNote.textContent = metaSource === "comfyui" ? t("diff_note") : t("diff_note_sd");
+					infoNote.style.display = "block";
+				}
 				for (const name of diffModels) infoList.appendChild(buildInfoItem(name, "#8af"));
 				for (const name of textEncoders) infoList.appendChild(buildInfoItem(name, "#fa8"));
-				const total = diffModels.length + textEncoders.length;
+				for (const { name, kind } of otherModels) infoList.appendChild(buildInfoItem(`${name}  (${kind})`, "#9b8"));
 				const visible = Math.min(total, MAX_INFO);
 				infoList.style.maxHeight = visible * ITEM_H + "px";
 				infoSection.style.display = "block";
@@ -372,19 +357,11 @@ app.registerExtension({
 						"overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%;";
 					previewZone.style.display = "none";
 					zone.style.display = "flex";
-					imgPreviewH = 0;
 					return;
 				}
 				// 画像: プレビューゾーンを表示しドロップゾーンを隠す
 				const url = URL.createObjectURL(file);
-				previewImg.onload = () => {
-					URL.revokeObjectURL(url);
-					// 実際のレンダリング高さを計測してサイズ更新
-					const ratio = previewImg.naturalHeight / previewImg.naturalWidth;
-					const containerW = container.offsetWidth || 286;
-					imgPreviewH = Math.min(Math.round(containerW * ratio), 200);
-					refreshNodeSize();
-				};
+				previewImg.onload = () => URL.revokeObjectURL(url);
 				previewImg.src = url;
 				previewZone.style.display = "block";
 				zone.style.display = "none";
@@ -405,9 +382,6 @@ app.registerExtension({
 				infoList.innerHTML = "";
 				infoSection.style.display = "none";
 				infoNote.style.display = "none";
-				ckptVisibleCount = 0;
-				vaeVisibleCount = 0;
-				infoVisibleCount = 0;
 				showImagePreview(file);
 				uploadDroppedImage(file);
 
@@ -419,9 +393,9 @@ app.registerExtension({
 						return;
 					}
 
-					const { checkpoints, vaes, diffusionModels: diffModels, textEncoders, loras = [] } = meta;
+					const { checkpoints, vaes, diffusionModels: diffModels, textEncoders, otherModels = [], loras = [] } = meta;
 					metaSource = meta.source;
-					const hasDiff = diffModels.length > 0 || textEncoders.length > 0;
+					const hasDiff = diffModels.length > 0 || textEncoders.length > 0 || otherModels.length > 0;
 
 					if (checkpoints.length === 0 && vaes.length === 0 && !hasDiff) {
 						if (loras.length > 0) pushMetadata(loras);
@@ -432,9 +406,9 @@ app.registerExtension({
 
 					setStatus("");
 					pushMetadata(loras);
-					ckptVisibleCount = renderCkptSection(checkpoints);
-					vaeVisibleCount = renderVaeSection(vaes);
-					infoVisibleCount = renderInfoSection(diffModels, textEncoders);
+					renderCkptSection(checkpoints);
+					renderVaeSection(vaes);
+					renderInfoSection(diffModels, textEncoders, otherModels);
 					refreshNodeSize();
 
 				} catch (err) {
@@ -468,25 +442,6 @@ app.registerExtension({
 				fileInput.value = "";
 			});
 
-			// ---- DOM ウィジェット登録 ----
-			const domWidget = node.addDOMWidget(
-				"metadata_drop_zone", "metadata_drop_zone", container,
-				{ getValue() { return ""; }, setValue() {} }
-			);
-
-			domWidget.computeSize = function (width) {
-				const zoneH = previewZone.style.display !== "none"
-					? imgPreviewH + 8
-					: (zone.offsetHeight || (DROP_H - 8)) + 8;
-				let h = zoneH;
-				if (ckptVisibleCount > 0) h += 6 + SECTION_H + ckptVisibleCount * ITEM_H;
-				if (vaeVisibleCount > 0) h += 6 + SECTION_H + vaeVisibleCount * ITEM_H;
-				if (infoSection.style.display !== "none")
-					h += 6 + SECTION_H + NOTE_H + infoVisibleCount * ITEM_H;
-				return [width, h];
-			};
-
-			setTimeout(() => refreshNodeSize(), 20);
 			return ret;
 		};
 	},

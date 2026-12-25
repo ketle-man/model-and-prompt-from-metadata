@@ -1,4 +1,5 @@
 import { app } from "../../scripts/app.js";
+import { addDomZone } from "./dom_zone.js";
 import { extractAllMetadata, findBestMatch, MAX_FILE_SIZE } from "./workflow_utils.js";
 import { t } from "./i18n.js";
 
@@ -42,8 +43,7 @@ app.registerExtension({
 			const node = this;
 
 			// ---- コンテナ ----
-			const container = document.createElement("div");
-			container.style.cssText = "padding:4px 6px;box-sizing:border-box;width:100%;";
+			const { body: container, refresh: refreshNodeSize } = addDomZone(node, "metadata_lora_zone", { minWidth: 286, initialHeight: 84 });
 
 			// ---- ドロップゾーン ----
 			const zone = document.createElement("div");
@@ -93,16 +93,7 @@ app.registerExtension({
 				statusTxt.style.color = color;
 			}
 
-			const ITEM_H = 26, DROP_H = 76, SECTION_H = 22, MAX_VISIBLE = 6;
-			const MIN_W = 286;
-			let loraVisibleCount = 0;
-
-			function refreshNodeSize() {
-				const s = node.computeSize();
-				s[0] = Math.max(s[0], MIN_W);
-				node.setSize(s);
-				node.setDirtyCanvas(true, true);
-			}
+			const ITEM_H = 26, MAX_VISIBLE = 6;
 
 			// ---- スロット管理 ----
 			// slotAssignments[i] = マッチしたファイル名 or null
@@ -142,7 +133,6 @@ app.registerExtension({
 				loraListEl.innerHTML = "";
 				if (detectedLoras.length === 0) {
 					loraSection.style.display = "none";
-					loraVisibleCount = 0;
 					return;
 				}
 
@@ -214,7 +204,6 @@ app.registerExtension({
 				const visible = Math.min(detectedLoras.length, MAX_VISIBLE);
 				loraListEl.style.maxHeight = visible * ITEM_H + "px";
 				loraSection.style.display = "block";
-				loraVisibleCount = visible;
 			}
 
 			// ---- ファイル処理 ----
@@ -228,7 +217,6 @@ app.registerExtension({
 				detectedLoras = [];
 				loraListEl.innerHTML = "";
 				loraSection.style.display = "none";
-				loraVisibleCount = 0;
 				for (let i = 0; i < NUM_SLOTS; i++) clearSlot(i);
 
 				try {
@@ -294,19 +282,6 @@ app.registerExtension({
 				handleFile(fileInput.files?.[0]);
 				fileInput.value = "";
 			});
-
-			// ---- DOM ウィジェット登録 ----
-			const domWidget = node.addDOMWidget(
-				"metadata_lora_zone", "metadata_lora_zone", container,
-				{ getValue() { return ""; }, setValue() {} }
-			);
-
-			domWidget.computeSize = function (width) {
-				const zoneH = (zone.offsetHeight || (DROP_H - 8)) + 8;
-				let h = zoneH;
-				if (loraVisibleCount > 0) h += 6 + SECTION_H + loraVisibleCount * ITEM_H;
-				return [width, h];
-			};
 
 			// ---- 上流ノードからメタデータを受け取る ----
 			node._receiveMetadata = function (loras) {

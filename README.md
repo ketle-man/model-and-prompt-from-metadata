@@ -16,6 +16,8 @@ UNet-based models such as **Flux, QWEN, and zImage** use a different architectur
 
 For workflows using UNet-based models, **[Workflow Studio](https://github.com/ketle-man/ComfyUI-Workflow-Studio)** is recommended. Its **Library → Information tab** fully supports UNet-based architectures (Flux.2, Qwen-Image, Z-Image, WAN2.2, HiDream, and more), and lets you drag detected models and prompts directly onto the ComfyUI canvas. See [Workflow Studio Integration](#workflow-studio-integration) below for details.
 
+> **Display modes:** Works in both Nodes 2.0 (Modern Node Design) and the classic canvas display.
+>
 > **UI language:** Automatically switches between English / Japanese / Chinese based on your browser's language settings.
 
 ---
@@ -216,6 +218,12 @@ Prompts are split into positive / negative for these ComfyUI templates, includin
 - MiniMax H3 / FastH3 OmniRef / Pika-H3-Flex (`MiniMaxH3ImageToVideo`, `MiniMaxH3ReferenceToVideo`)
 - Gemini / Nano Banana (`GeminiImageNode`, `GeminiNanoBanana2`, ...) and API video nodes such as Kling, Wan and Vidu (the node's own prompt is read as positive)
 
+Nodes that are not on this list are also read, by the names and values of their inputs (v1.5.0):
+
+- **Partner API nodes** (Seedance, GPT Image, Kling, Seedream, ...): model name and prompt. These models cannot be loaded with this node, so only their names are shown.
+- **Other models** (ControlNet, CLIP Vision, upscalers, detection models, LLMs, ...): shown under "Other models" with their kind.
+- Text that an LLM writes during generation is not stored in the file, so it cannot be read.
+
 ---
 
 ## Installation
@@ -232,6 +240,9 @@ ComfyUI/
             ├── metadata_prompt.js
             ├── metadata_lora.js
             ├── clip_text_encode_edit_plus.js
+            ├── litegraph_to_api.js
+            ├── dom_zone.js
+            ├── metadata_extra.js
             └── workflow_utils.js
 ```
 
@@ -247,6 +258,9 @@ model-and-prompt-from-metadata/
 ├── metadata_checkpoint_node.py        # Python node definitions (4 classes)
 └── js/
     ├── i18n.js                        # Multilingual support (en / zh / ja auto-detect)
+    ├── dom_zone.js                    # Node display area shared by all four nodes (Nodes 2.0 / classic)
+    ├── litegraph_to_api.js            # Workflow JSON (LiteGraph) -> named inputs
+    ├── metadata_extra.js              # Models / prompts of unregistered nodes
     ├── workflow_utils.js              # PNG parsing / metadata extraction utilities
     ├── metadata_checkpoint.js         # CheckpointLoader UI extension
     ├── metadata_prompt.js             # PromptLoader UI extension
